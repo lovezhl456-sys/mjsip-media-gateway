@@ -1,0 +1,32 @@
+--- a/src/local_voice/mod.rs
++++ b/src/local_voice/mod.rs
+@@ -348,5 +348,5 @@
+         .collect();
+     Json(
+-        json!({"status":"UP","runtime":"rust","directEchoClock":env("ACTIVE_CALL_DIRECT_ECHO_CLOCK", "0") == "1" && env("ACTIVE_CALL_LOCAL_RTP", "0") == "1","businessReply":business_ready(),"localCosyVoice":cosy,"routes":routes}),
++        json!({"status":"UP","runtime":"rust","directEchoClock":env("ACTIVE_CALL_DIRECT_ECHO_CLOCK", "0") == "1" && env("ACTIVE_CALL_LOCAL_RTP", "0") == "1","directReadback":env("ACTIVE_CALL_DIRECT_READBACK", "0") == "1" && env("ACTIVE_CALL_LOCAL_RTP", "0") == "1","businessReply":business_ready(),"localCosyVoice":cosy,"routes":routes}),
+     )
+ }
+--- a/src/local_voice/business.rs
++++ b/src/local_voice/business.rs
+@@ -165,5 +165,19 @@
+     let start = Instant::now();
+     let pcm:Result<Bytes>=async{
+- let res=v.http.post(format!("{}/v1/audio/speech",cosy_base())).json(&json!({"model":env("ACTIVE_CALL_COSYVOICE_MODEL","FunAudioLLM/Fun-CosyVoice3-0.5B-2512"),"input":text,"response_format":"wav"})).send().await?;
++        let mut request = json!({
++            "model": env("ACTIVE_CALL_COSYVOICE_MODEL", "FunAudioLLM/Fun-CosyVoice3-0.5B-2512"),
++            "input": text,
++            "response_format": "wav"
++        });
++        // 只固定隔离的 9927 整句复述。同文同参数可复测，其他业务和默认入口仍使用原采样。
++        if s.route == "9927"
++            && env("ACTIVE_CALL_DIRECT_READBACK", "0") == "1"
++            && env("ACTIVE_CALL_LOCAL_RTP", "0") == "1"
++            && cosy_base() == "http://127.0.0.1:19416"
++        {
++            request["seed"] = json!(42);
++        }
++        let res = v.http.post(format!("{}/v1/audio/speech", cosy_base()))
++            .json(&request).send().await?;
+  let body=read_audio(res).await?;let mut wav=hound::WavReader::new(Cursor::new(&body))?; let spec=wav.spec();
+  ensure!(spec.channels==1&&spec.sample_rate==24000&&spec.bits_per_sample==16&&spec.sample_format==hound::SampleFormat::Int&&wav.len()>0,"invalid CosyVoice WAV");

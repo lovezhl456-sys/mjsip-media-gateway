@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>Java 语音中控与 Fish ATD 如何配合 · 9989 直连架构</title>
+<style>
+*{box-sizing:border-box} :root{
+ --paper:#f5f5f5;--surface:#fff;--ink:#2d3142;--muted:#4f5d75;--accent:#b23f1c;--tint:#f8ebe6;--link:#2e5aa8;--linktint:#e8eff9;--rule:rgba(45,49,66,.16);--softline:#bfc0c0;--hair:#d5afa1;
+ --sans:'Geist','PingFang SC','Microsoft YaHei',system-ui,sans-serif;--mono:'Geist Mono','SFMono-Regular',Menlo,'PingFang SC',monospace;--serif:'Instrument Serif','Songti SC',serif}
+@media(prefers-color-scheme:dark){:root{--paper:#2d3142;--ink:#f5f5f5;--surface:#393e53;--muted:#ced2d9;--accent:#ff9e72;--tint:#42393d;--link:#a9cbff;--linktint:#303d5a;--softline:#636879;--rule:rgba(255,255,255,.2);--hair:#856757}}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 var(--sans);font-variant-numeric:tabular-nums}
+main{max-width:1344px;margin:auto;padding:32px 32px 56px}
+p,h1,h2,h3,figure{margin:0}a{color:var(--link);text-underline-offset:4px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}a:focus-visible,summary:focus-visible,.diagram-container:focus-visible{outline:2px solid var(--link);outline-offset:4px}
+header,figcaption,section,footer,details{margin-inline:24px}
+header{padding-bottom:20px;border-bottom:1px solid var(--softline)}
+.meta,figcaption,.key,footer{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;justify-content:space-between;color:var(--muted);font-size:14px}
+.meta{font:500 13px/1.6 var(--mono);letter-spacing:.04em}.meta b{font-weight:600}
+h1{margin:9px 0;font-size:clamp(29px,2.6vw,38px);line-height:1.28;letter-spacing:-.02em}
+header p{color:var(--muted);font-size:17px}
+figure{margin:12px 0 0}.diagram-container{width:100%;overflow-x:auto}
+svg{display:block;min-width:1120px;width:100%;height:auto}
+figcaption{border-bottom:1px solid var(--softline);padding:12px 0 18px}
+.key i{display:inline-block;width:30px;vertical-align:middle;border-top:2px solid var(--muted);margin-right:8px}
+.key .ret{border-top-style:dashed}.key .api{border-color:var(--link)}
+section{padding:32px 0 8px}
+h2{font-size:24px;line-height:1.45;margin-bottom:14px}
+.changes{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
+article{padding:16px 0 8px;border-top:1px solid var(--softline)}
+h3{font-size:18px;line-height:1.5;margin-bottom:8px}
+p+p{margin-top:9px}article p,.note,footer{color:var(--muted)}
+strong{color:var(--ink);font-weight:650}code{font:500 .87em/1.65 var(--mono);overflow-wrap:anywhere}
+.ex{border-left:3px solid var(--accent);padding:4px 0 4px 18px;margin-top:20px}
+table{border-collapse:collapse;width:100%;font-size:15px;text-align:left;line-height:1.55}
+tr{border-bottom:1px solid var(--rule)}th,td{padding:12px 16px 12px 0;vertical-align:top}th{font-weight:600}th:last-child,td:last-child{padding-right:0}
+thead{color:var(--muted);font-size:14px}tbody th{min-width:150px}tbody td{overflow-wrap:anywhere}#paths td:nth-child(2){white-space:nowrap}
+.note{margin-top:14px;font-size:15px}
+details{margin-top:28px;border-block:1px solid var(--softline);padding:16px 0}
+summary{cursor:pointer;font-weight:600}details p{font-size:14px;color:var(--muted);margin:10px 0}
+details td:last-child code{font:13px/1.7 var(--mono);white-space:nowrap;display:inline-block}
+footer{margin-top:24px;justify-content:flex-start}footer span{margin-left:auto}
+@media(max-width:1280px){main{padding-inline:8px}}
+@media(max-width:950px){.changes{grid-template-columns:1fr;gap:10px}footer span{margin-left:0}.sheet{overflow-x:auto}.sheet table{min-width:800px}}
+@media print{@page{size:A4 landscape;margin:8mm}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}main{padding:0}svg{min-width:0;max-height:136mm}h1{font-size:24px}.meta,header p,figcaption{font-size:12px}figure{break-after:page}section,tr,article{break-inside:avoid}details,footer{display:none}}
+
+nav{display:flex;flex-wrap:wrap;gap:6px 26px;font-size:15px;line-height:2.1;margin:16px 24px 0;border-bottom:1px solid var(--rule);padding:0 0 12px}
+nav a{text-decoration:none}nav a:hover{text-decoration:underline}
+h2 span{display:inline-block;font:550 14px/1.5 var(--mono);color:var(--accent);margin-right:15px;vertical-align:middle}
+:target{scroll-margin-top:20px}
+.band{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-block:1px solid var(--softline);margin:16px 0}
+.band div{padding:18px 20px 18px 0}
+.band div:not(:first-child){padding-left:20px;border-left:1px solid var(--rule)}
+.band strong{display:block;font-size:16px}
+.band b{display:block;font:500 22px/1.8 var(--mono);color:var(--accent)}
+.band small{display:block;color:var(--muted);font-size:14px;line-height:1.6}
+.guide{font-size:16px;line-height:1.85;max-width:74em}
+details{scroll-margin:12px}
+.technical{margin:16px 0 0;border:1px solid var(--rule);background:var(--surface);border-radius:7px;padding:12px 20px}
+.technical summary{font-weight:560}
+.technical p{font-size:15px;line-height:1.76}
+details[open].technical summary{color:var(--accent)}
+@media(max-width:1000px){.band{grid-template-columns:repeat(2,1fr)}.band div:nth-child(3){border:none;padding-left:0}}
+@media print{nav{display:none}section{break-inside:auto}details.technical{display:block}h2{break-after:avoid}}
+</style>
+</head>
+<body>
+<main id="top">
+<header>
+<div class="meta"><b>通话架构　/　9989 本机直连</b><span>SIP / WebRTC　·　ATD CASCADE</span></div>
+<h1>Java 语音中控与 Fish ATD 如何配合</h1>
+<p>Java 掌握话轮、识别窗口、文字请求、预算和播放权。Python 只做本机模型推理。来电人插话时，Java 依据已发出的内容决定暂停、撤销或重新回答。</p>
+<p>可选的 WebRTC VAD 标记上行人声。短稿与 ATD 一起支持提前暂停。CAM++ 比较通内声音，Java 结合已播内容判断话说给谁。VoxLock 只供离线对照。TEN Q4 可选复核本机短稿，只有未完句能申请一次额外等待，提交权仍在 Java。</p>
+</header>
+<figure>
+<div class="diagram-container" role="region" aria-label="一通电话的处理路径" tabindex="0">
+<svg role="img" aria-labelledby="architecture-title architecture-desc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 872">
+<title id="architecture-title">Java 语音中控与 Fish ATD 的直连通话架构</title>
+<desc id="architecture-desc">Java 收到电话音频后，并行获取 Fish 判轮标签和语音转写。Java 通过 MySQL 预占预算后调用独立文字模型组件，审核分句，再由 Kokoro 合成。Java 控制最后的电话播放。</desc>
+<defs>
+<marker id="arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><polygon points="0,0 8,3 0,6" fill="var(--muted)"/></marker>
+<marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><polygon points="0,0 8,3 0,6" fill="var(--accent)"/></marker>
+<marker id="arrow-link" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto"><polygon points="0,0 8,3 0,6" fill="var(--link)"/></marker>
+</defs>
+<rect x="0" y="0" width="1280" height="872" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/>
+<text x="24" y="32" font-family="var(--sans)" font-size="15" font-weight="650" text-anchor="start" letter-spacing="0" fill="var(--muted)">01   来电端</text>
+<path d="M24 44 H204" stroke="var(--softline)" stroke-width="1" fill="none"/>
+<text x="316" y="32" font-family="var(--sans)" font-size="15" font-weight="650" text-anchor="start" letter-spacing="0" fill="var(--muted)">02   Java 语音中控</text>
+<path d="M316 44 H896" stroke="var(--softline)" stroke-width="1" fill="none"/>
+<text x="1024" y="32" font-family="var(--sans)" font-size="15" font-weight="650" text-anchor="start" letter-spacing="0" fill="var(--muted)">03   模型推理</text>
+<path d="M1024 44 H1256" stroke="var(--softline)" stroke-width="1" fill="none"/>
+<line x1="204" y1="232" x2="316" y2="232" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" /><rect x="218" y="204" width="84" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="260" y="219" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">信令与上行</text>
+<line x1="316" y1="392" x2="204" y2="392" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" stroke-dasharray="5,4"/><rect x="226" y="364" width="68" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="260" y="379" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">下行语音</text>
+<line x1="524" y1="232" x2="648" y2="232" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" /><rect x="544" y="204" width="84" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="586" y="219" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">音频与回执</text>
+<line x1="648" y1="392" x2="524" y2="392" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" stroke-dasharray="5,4"/><rect x="544" y="364" width="84" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="586" y="379" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">播音或撤回</text>
+<line x1="896" y1="132" x2="1024" y2="132" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" /><rect x="904" y="104" width="112" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="960" y="119" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">语音与播音状态</text>
+<line x1="1024" y1="204" x2="896" y2="204" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" stroke-dasharray="5,4"/><rect x="926" y="176" width="68" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="960" y="191" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">逐拍标签</text>
+<line x1="896" y1="276" x2="1024" y2="276" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" /><rect x="918" y="248" width="84" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="960" y="263" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">识别窗口</text>
+<line x1="1024" y1="348" x2="896" y2="348" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" stroke-dasharray="5,4"/><rect x="918" y="320" width="84" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="960" y="335" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">转写文字</text>
+<line x1="896" y1="420" x2="1024" y2="420" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" /><rect x="918" y="392" width="84" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="960" y="407" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">待合成分句</text>
+<line x1="1024" y1="492" x2="896" y2="492" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" stroke-dasharray="5,4"/><rect x="918" y="464" width="84" height="20" rx="0" fill="var(--paper)" stroke="none" stroke-width="0"/><text x="960" y="479" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">合成音频</text>
+<path d="M648 507 H370 V622" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)"/><text x="552" y="497" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" fill="var(--muted)">预占与结算</text>
+<path d="M464 622 V551 H648" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" stroke-dasharray="5,4"/><text x="538" y="541" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" fill="var(--muted)">配置与额度</text>
+<path d="M688 564 V642" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)"/><text x="730" y="608" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" fill="var(--muted)">提示与取消</text>
+<path d="M852 642 V564" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arrow)" stroke-dasharray="5,4"/><text x="810" y="608" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" fill="var(--muted)">增量与用量</text>
+<path d="M896 659 H1024" fill="none" stroke="var(--link)" stroke-width="1.6" marker-end="url(#arrow-link)"/><text x="960" y="648" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" fill="var(--link)">文字请求</text>
+<path d="M1024 717 H896" fill="none" stroke="var(--link)" stroke-width="1.6" marker-end="url(#arrow-link)" stroke-dasharray="5,4"/><text x="960" y="706" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" fill="var(--link)">文字流</text>
+
+<rect x="24" y="184" width="180" height="256" rx="8" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.4"/>
+<text x="114" y="221" font-family="var(--sans)" font-size="19" font-weight="650" text-anchor="middle" letter-spacing="0" fill="var(--ink)">来电人</text>
+<text x="114" y="248" font-family="var(--sans)" font-size="14" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">边听边提问</text>
+<rect x="54" y="289" width="4" height="6" fill="var(--muted)" rx="2"/>
+<rect x="62" y="287" width="4" height="10" fill="var(--muted)" rx="2"/>
+<rect x="70" y="283" width="4" height="18" fill="var(--muted)" rx="2"/>
+<rect x="78" y="288" width="4" height="8" fill="var(--muted)" rx="2"/>
+<rect x="86" y="285" width="4" height="14" fill="var(--muted)" rx="2"/>
+<rect x="94" y="276" width="4" height="32" fill="var(--muted)" rx="2"/>
+<rect x="102" y="268" width="4" height="48" fill="var(--muted)" rx="2"/>
+<rect x="110" y="278" width="4" height="28" fill="var(--muted)" rx="2"/>
+<rect x="118" y="285" width="4" height="14" fill="var(--muted)" rx="2"/>
+<rect x="126" y="282" width="4" height="20" fill="var(--muted)" rx="2"/>
+<rect x="134" y="275" width="4" height="34" fill="var(--muted)" rx="2"/>
+<rect x="142" y="285" width="4" height="14" fill="var(--muted)" rx="2"/>
+<rect x="150" y="288" width="4" height="8" fill="var(--muted)" rx="2"/>
+<rect x="158" y="283" width="4" height="18" fill="var(--muted)" rx="2"/>
+<rect x="166" y="287" width="4" height="10" fill="var(--muted)" rx="2"/>
+<rect x="174" y="289" width="4" height="6" fill="var(--muted)" rx="2"/>
+<path d="M48 332 H180" stroke="var(--rule)" stroke-width="1" fill="none"/>
+<text x="114" y="362" font-family="var(--sans)" font-size="16" font-weight="600" text-anchor="middle" letter-spacing="0" fill="var(--ink)">SIP 电话</text>
+<text x="114" y="390" font-family="var(--sans)" font-size="15" font-weight="600" text-anchor="middle" letter-spacing="0" fill="var(--ink)">WebRTC 浏览器</text>
+<text x="114" y="416" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">两种直连入口</text>
+<rect x="316" y="152" width="208" height="320" rx="8" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.4"/>
+<text x="340" y="188" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="start" letter-spacing="0" fill="var(--ink)">直连接入与媒体</text>
+<text x="340" y="214" font-family="var(--mono)" font-size="13" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--muted)">MjSIP · Media Core</text>
+<path d="M340 232 H500" stroke="var(--rule)" stroke-width="1" fill="none"/>
+<text x="340" y="266" font-family="var(--sans)" font-size="14" font-weight="600" text-anchor="start" letter-spacing="0" fill="var(--muted)">接入</text>
+<text x="340" y="296" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">接听、路由、挂断</text>
+<text x="340" y="322" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">解码与回声抑制</text>
+<path d="M340 344 H500" stroke="var(--rule)" stroke-width="1" fill="none"/>
+<text x="340" y="376" font-family="var(--sans)" font-size="14" font-weight="600" text-anchor="start" letter-spacing="0" fill="var(--muted)">播放</text>
+<text x="340" y="406" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">每 20 毫秒送一帧</text>
+<text x="340" y="432" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">回传已发出的进度</text>
+<rect x="648" y="60" width="248" height="504" rx="8" fill="var(--tint)" stroke="var(--accent)" stroke-width="2"/>
+<text x="672" y="100" font-family="var(--sans)" font-size="20" font-weight="700" text-anchor="start" letter-spacing="0" fill="var(--accent)">会话与话轮控制</text>
+<text x="672" y="127" font-family="var(--mono)" font-size="13" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--accent)">AtdSpeechCall · Java 控制</text>
+<path d="M672 148 H872" stroke="var(--hair)" stroke-width="1" fill="none"/>
+<text x="672" y="184" font-family="var(--mono)" font-size="13" font-weight="600" text-anchor="start" letter-spacing="0" fill="var(--accent)">01</text>
+<text x="704" y="184" font-family="var(--sans)" font-size="17" font-weight="650" text-anchor="start" letter-spacing="0" fill="var(--ink)">判断是否让话</text>
+<text x="672" y="216" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">存疑时暂停并保留队列</text>
+<text x="672" y="244" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">确认打断后撤掉旧答</text>
+<path d="M672 276 H872" stroke="var(--hair)" stroke-width="1" fill="none"/>
+<text x="672" y="312" font-family="var(--mono)" font-size="13" font-weight="600" text-anchor="start" letter-spacing="0" fill="var(--accent)">02</text>
+<text x="704" y="312" font-family="var(--sans)" font-size="17" font-weight="650" text-anchor="start" letter-spacing="0" fill="var(--ink)">决定何时回答</text>
+<text x="672" y="344" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">安全且稳定时可先起草</text>
+<text x="672" y="372" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">确认说完，按定稿播音</text>
+<path d="M672 404 H872" stroke="var(--hair)" stroke-width="1" fill="none"/>
+<text x="672" y="440" font-family="var(--mono)" font-size="13" font-weight="600" text-anchor="start" letter-spacing="0" fill="var(--accent)">03</text>
+<text x="704" y="440" font-family="var(--sans)" font-size="17" font-weight="650" text-anchor="start" letter-spacing="0" fill="var(--ink)">记住实际进度</text>
+<text x="672" y="472" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">旧回答被打断后</text>
+<text x="672" y="500" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">只记完整发出的分句</text>
+<rect x="1024" y="116" width="232" height="104" rx="8" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.4"/><text x="1140" y="148" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="middle" letter-spacing="0" fill="var(--ink)">Fish ATD · 可选</text><text x="1140" y="177" font-family="var(--sans)" font-size="15" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">模型标签与概率</text><text x="1140" y="202" font-family="var(--mono)" font-size="12" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">320 ms / tick</text>
+<rect x="1024" y="260" width="232" height="104" rx="8" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.4"/><text x="1140" y="292" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="middle" letter-spacing="0" fill="var(--ink)">本机语音识别</text><text x="1140" y="321" font-family="var(--sans)" font-size="15" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">短段转写与主转写</text><text x="1140" y="346" font-family="var(--mono)" font-size="12" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">SenseVoice · Qwen3-ASR</text>
+<rect x="1024" y="404" width="232" height="104" rx="8" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.4"/><text x="1140" y="436" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="middle" letter-spacing="0" fill="var(--ink)">本机语音合成</text><text x="1140" y="465" font-family="var(--sans)" font-size="15" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">按文本、语言和语速推理</text><text x="1140" y="490" font-family="var(--mono)" font-size="12" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">Kokoro · 24 kHz</text>
+<path d="M870 642 V583 H914 V556 H1024" fill="none" stroke="var(--link)" stroke-width="1.6" marker-end="url(#arrow-link)"/><text x="969" y="545" font-family="var(--sans)" font-size="13" text-anchor="middle" fill="var(--link)">当前普通问句</text>
+<path d="M1024 609 H889 V642" fill="none" stroke="var(--link)" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/><text x="966" y="598" font-family="var(--sans)" font-size="13" text-anchor="middle" fill="var(--link)">短语或静默</text>
+<rect x="1024" y="528" width="232" height="94" rx="8" stroke="var(--link)" stroke-width="1.5" fill="var(--surface)"/>
+<text x="1140" y="563" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="middle" fill="var(--link)">本机 0.5B · 可选</text>
+<text x="1140" y="593" font-family="var(--sans)" font-size="14" text-anchor="middle" fill="var(--link)">只选择承接语</text>
+<rect x="1024" y="642" width="232" height="94" rx="8" stroke="var(--link)" stroke-width="1.5" fill="var(--surface)"/><text x="1140" y="676" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="middle" fill="var(--link)">正式回答模型</text><text x="1140" y="706" font-family="var(--sans)" font-size="14" font-weight="500" text-anchor="middle" fill="var(--link)">仅接收文字与上下文</text>
+<rect x="648" y="642" width="248" height="94" rx="8" stroke="var(--accent)" stroke-width="1.5" fill="var(--tint)"/><text x="772" y="676" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="middle" fill="var(--accent)">voice-llm · 独立组件</text><text x="772" y="706" font-family="var(--sans)" font-size="14" font-weight="500" text-anchor="middle" fill="var(--accent)">预连接、流式收发和取消</text>
+<rect x="316" y="622" width="208" height="114" rx="8" stroke="var(--muted)" stroke-width="1.5" fill="var(--surface)"/><text x="420" y="656" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="middle" fill="var(--muted)">中控专用 MySQL</text><text x="420" y="686" font-family="var(--sans)" font-size="14" font-weight="500" text-anchor="middle" fill="var(--muted)">模型配置、预算与用量</text><text x="420" y="714" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" fill="var(--muted)">不存原音、正文或密钥</text>
+<path d="M858 736 V772 H1024" fill="none" stroke="var(--link)" stroke-width="1.6" marker-end="url(#arrow-link)"/><text x="960" y="762" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" fill="var(--link)">当前短稿</text>
+<path d="M1024 834 H684 V736" fill="none" stroke="var(--link)" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/><text x="960" y="823" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" fill="var(--link)">句末意见</text>
+<rect x="1024" y="756" width="232" height="94" rx="8" stroke="var(--link)" stroke-width="1.5" fill="var(--surface)"/>
+<text x="1140" y="790" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="middle" fill="var(--link)">TEN Q4 · 可选</text>
+<text x="1140" y="818" font-family="var(--sans)" font-size="14" text-anchor="middle" fill="var(--ink)">已说完、未说完、等待</text>
+<text x="316" y="793" font-family="var(--sans)" font-size="15" font-weight="600" fill="var(--ink)">句末复核由 Java 决定是否采纳</text>
+<text x="316" y="820" font-family="var(--sans)" font-size="14" fill="var(--muted)">观察模式只记录。保护模式只为未完句延后一次。</text>
+<path d="M24 551 H264" stroke="var(--softline)" stroke-width="1"/>
+<text x="24" y="596" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="start" fill="var(--accent)">空答后如何继续</text>
+<text x="24" y="635" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" fill="var(--ink)">空回答或单段合成失败，</text><text x="24" y="664" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" fill="var(--ink)">只终止受影响的回答。</text>
+<text x="24" y="705" font-family="var(--sans)" font-size="14" font-weight="500" text-anchor="start" fill="var(--muted)">单次空答时可在原通重问。</text>
+</svg>
+</div>
+<figcaption>
+<div class="key"><span><i></i>上行或请求</span><span><i class="ret"></i>下行或返回</span><span><i class="api"></i>文字模型交互</span></div>
+<span>音频在本机处理。使用本机文字模型时，转写和上下文也留在本机。选择外部模型时才发送文字、指令、上下文和任务约束。</span>
+</figcaption>
+</figure>
+<nav aria-label="架构说明目录">
+<a href="#life">接入与资源</a><a href="#clocks">音频和时钟</a><a href="#turn">判轮与定稿</a><a href="#reply">回答和合成</a><a href="#break">插话与记忆</a><a href="#fail">故障边界</a><a href="#diagnostics">单通诊断</a><a href="#paths">实现定位</a>
+</nav>
+<section aria-labelledby="life">
+<h2 id="life"><span>01</span>同一个业务分机，可以从哪里接进来</h2>
+<div class="changes">
+<article><h3>SIP 电话</h3><p>MjSIP 接收 SIP/UDP 呼叫，按被叫选择语音后端。Media Core 管理 RTP、RTCP、G.711 编解码和 DTMF。上游可以是受控终端，也可以是已有的 FreeSWITCH。</p></article>
+<article><h3>WebRTC 浏览器</h3><p>浏览器通过 SIP over WebSocket 协商，音频走 ICE Lite 和 DTLS-SRTP。浏览器与电话共用会话索引和媒体资源。开启 9989 的 SIP 路由不会自动开放浏览器。</p></article>
+<article><h3>人工坐席</h3><p>Java 先保持原通话并隔离旧答，待坐席媒体就绪再双向桥接。人工语音不进入 AI 的正常识别链路。退回 AI 时换一个播放代次并重新划定收音边界。</p></article>
+</div>
+<p class="ex"><strong>可选统一模型入口。</strong> 9989 可以经同一回环端口连接独立检测器、两种识别模型、Kokoro 和 GPT。日常电话默认 GPT-6 Luna，固定评测使用 GPT-5.4 mini。语音留在本机，文字经授权交给 GPT。日常和评测共用每天 50 美元。连接检测器时先核对 <code>atd-detector/1</code> 首帧，语音推理使用 <code>atd-inference/1</code>。Java 持有单席、计费快照与播放权。旧兼容事件流不能直接接入。</p>
+<p class="ex"><strong>容量有四个维度。</strong> 可用媒体端口、直连 ATD 名额、模型可用席位和在线人工坐席分别计数。双接入能保留一条备用链路，两条链路仍然共用同一份 AI 业务。</p>
+</section>
+<section aria-labelledby="clocks">
+<h2 id="clocks"><span>02</span>一帧声音经过哪些转换</h2>
+<p class="guide">电话侧解码后处理回声。弱声插话可让判轮器单独听一份限幅放大的副本，主识别保留原音。回答按分句返回，Java 切成小帧送往媒体层。</p>
+<div class="band">
+<div><strong>电话收发</strong><b>8 kHz</b><small>20 毫秒 G.711 载荷 160 字节，解码成 320 字节单声道 PCM16。</small></div>
+<div><strong>判轮和识别</strong><b>16 kHz</b><small>每帧 640 字节 PCM16LE。Java 按采样位置切出识别窗口，启用 ATD 时另送一份连续帧。</small></div>
+<div><strong>合成输出</strong><b>24 kHz</b><small>20 毫秒音频为 960 字节。Java 对齐分句末帧，再按电话媒体格式转换。</small></div>
+<div><strong>电话发送</strong><b>3 帧</b><small>最多三帧等待回执。插话时可收至两帧，已到对端的声音无法撤回。</small></div>
+</div>
+<p class="note">20 毫秒是媒体帧长。320 毫秒是 ATD 一拍的音频跨度。两者都不代表用户问完后的实际等待。预合成能与判轮重叠，终端还有网络和播放缓冲。</p>
+<details class="technical"><summary>上行包积压后，怎样让下一问及时进来</summary>
+<p>直连入口可开启 <code>idleCatchUp</code>。持续收到两秒数字静音且连续十帧落后至少 30 毫秒时，检查队首三个 G.711 包的编码、序号、时间戳和全部样本。三包连续且全静音，才把第一包在同一拍交给中控，仍留两包。只要有背景声、弱音或顺序不确定，就沿用原有节拍。不会删除样本，也不改变电话下行语速。</p></details>
+</section>
+<section aria-labelledby="turn">
+<h2 id="turn"><span>03</span>为什么停顿不一定触发回答</h2>
+<p class="guide">仅用识别时，近端人声、真实停顿和转写修订就能独立推动对话。双路模式还接收 ATD 标签，由同一通话的 Java 线程统一决定。Java 记录每次转写覆盖的音频位置，要求本轮定稿精确对齐当前结束位置。复核期间用户继续说话，就撤销原来的句末和草稿。旧定稿即使稍后到达也不能提交。</p>
+<p class="note">本机首问可在新增语音覆盖、两份文字一致时提前起草。中等置信结束可用稳定定稿复核额外的一拍。两项独立控制，弱音、精确字段和改口保留等待。</p>
+<div class="sheet"><table>
+<thead><tr><th scope="col">状态</th><th scope="col">系统可以做什么</th><th scope="col">仍然要等什么</th></tr></thead>
+<tbody>
+<tr><th scope="row">用户开口</th><td>近端语音或 ATD 开轮触发识别，向前保留短暂声音保护首字。</td><td>同一窗口的识别还可修订。短段提示主要用于辨别附和、旁话和打断。</td></tr>
+<tr><th scope="row">可能说完</th><td>判轮预判或安全的完整追问触发额外识别。稿件稳定后可提前起草。</td><td>遇到未完数字、预约字段或改口，保留相应保护。提前起草没有放音权。</td></tr>
+<tr><th scope="row">识别先判停</th><td>完整问句要有不同音频覆盖的稳定主稿和足够静音。弱音、数字或可能续说的半句保留更长等待。</td><td>核对定稿与新语音，迟到的检测结果不能重开旧轮。同一终点只申请一次定稿。</td></tr>
+<tr><th scope="row">ATD 先判停</th><td>并行请求定稿并复核句末。原检测路径根据 <code>p_eot</code> 等 0、1 或 3 拍。</td><td>只有定稿、句末和用户意图均满足条件才正式提交。明确叫停时转入等待。</td></tr>
+<tr><th scope="row">批准第一句</th><td>Java 发送具体分句的合成请求，语音端核对已批准文本和可用音频。</td><td>检查回答身份、播放代次和插话保护。用户又开口可阻止首帧发出。普通中文回答中的明确长度范围在合成时展开为读法，原文留在记录中。</td></tr>
+</tbody></table></div>
+<details class="technical"><summary>展开句末置信度和等待条件</summary>
+<p><code>p_eot</code> 来自预判结束与正式结束两类概率之和。小于 0.60 时通常复核三拍，0.60 至不足 0.90 时复核一拍，达到 0.90 时不增加复核。没有有效概率或关闭概率复核时，仍需检查定稿。</p>
+<p>定稿和复核并行推进。假如结束位置是 1,600 毫秒且需要复核一拍，普通路径在音频位置 1,920 毫秒才满足概率等待。若定稿尚未返回，则继续等定稿。启用动态确认后，稳定普通问句可复用已累计的静音，低置信提前确认仍需两拍实收静音。多份转写稳定时，第二拍可以用连续上行静音和起声保护核实。已经让话且关轮前已安静五拍的稳定追问可以保留原来的一拍确认。弱音或改口使提前确认失效。</p>
+<p>普通中文咨询中，尺寸描述可能在数字之间停顿。启用尾音检查、有独立末段且短识别空闲时，最多再用 180 毫秒核对一次。整段和末段有冲突就请来电人确认，不用猜出的数值继续计算。判断只对当前话轮生效。</p></details>
+</section>
+<section aria-labelledby="reply">
+<h2 id="reply"><span>04</span>连接、文字和声音可以分别复用</h2>
+<div class="changes">
+<article><h3>预连接</h3><p>Java 提示独立文字组件提前建立空连接。若旧答仍占用通道，可等空闲再发信号。复查只确认同一份准备状态，不会重发用户正文。</p></article>
+<article><h3>文字草稿</h3><p>提前生成可能已产生模型用量。正式提交时核对窗口、播放代次、上下文版本、用户原话、提示和约束。任何关键项不同，原草稿就不能直接采用。</p></article>
+<article><h3>首段预合成</h3><p>将成形的第一句暂存在本机。语速、语言、文字和授权一致时，正式合成可以取用现成音频，也可以接上正在运行的同一项合成。</p></article>
+</div>
+<p class="guide">涉及许可、交易、隐私或撤回时，Java 先判断能否在本地澄清。模型用量回执不能证明业务办成。普通短答可先在私有缓冲合成，只有版本与正式获准分句完全匹配才能播放。</p>
+<div class="changes">
+<article><h3>先核对最新意图</h3><p>完整原话用于权限判断。生成和播出前都核对撤回的条件。助手只记入已发完的分句，指代不清时先追问。</p></article>
+<article><h3>等待中的短语</h3><p>本机小模型只选择现成短语或静默。若正文先到，撤销待播提示。短语不进入历史，也不能抵消一次空答。</p></article>
+<article><h3>第一段正式音频</h3><p>首段若以近零电平开头且后文有清楚起音，最多去掉一帧。保留至少 10 毫秒的低电平过渡，弱起音保持原样。</p></article>
+</div>
+<p class="ex"><strong>下一句何时开始合成？</strong> 每个回答同时只等一个合成结果。待播和在途总量低于 100 帧时可申请下一段，无需把整段回答生成完才开口。积压上限另算，最多 1,800 个待播帧。</p>
+</section>
+<section aria-labelledby="break">
+<h2 id="break"><span>05</span>用户突然插话，旧答会怎样</h2>
+<p class="guide">每通接通时读取承接语等待阈值，未指定时采用本版默认的 3200 毫秒。单项判断不预告要梳理多个条件，分步咨询保留完整候选集。若设为 800 毫秒，近端停声满 800 毫秒且正式提交已过 450 毫秒后才可提示。首帧发出前再查同一请求，已有文字立即让行。持续近端语音可让承接语平滑收声。只听过提示时仍须保护尚未播出的正式答复。正式答复收到清楚短问和近期判轮信号，或两路问句相互印证时，可以先暂停。识别修订为附和、旁话或回声时恢复，确认让话才撤销旧答。</p>
+<p class="guide">疑似插话时，Java 可依据持续近端语音和新的识别或判轮信号暂停，保留旧队列。附和、旁话或证据超时后恢复，确认接话才推进播放代次并取消旧回答。以下情形可展开查看。</p>
+<details class="technical" open><summary>“嗯，我在听”　如何避免误停</summary><p>已覆盖末音的多份主识别共同确认应声时，晚到的近音短稿不能单独推翻判断。称呼后只听到半个递拿动作时，先保留队列，等主识别确认受话人。正文还没开始时，明确让对方继续说可保留原请求。判轮允许核对重复起音，识别原文保持不变。一旦继续提问或明确改口，重新判断。</p><p>两份短识别都支持新的实词时，可先暂停。仍在说话且主识别与判轮都支持时，旧答不会因短识别刚过期而漏出几个音节。首答前的短回应须复核最后一声。两路确认后可以继续播出原答，新起声会让旧判断失效。近期判轮与短段转写都支持附和时，保持原答或恢复刚刚暂停的队列。若后续识别变成明确的纠正或叫停，则允许重新判断。</p></details>
+<details class="technical"><summary>“等一下”　如何让出话权</summary><p>确定打断后，Java 撤掉生成任务与未播帧，拒收过时代次的回包。独立叫停进入等待。带新内容的补充仍由新窗口定稿，避免吞掉“等一下再查订单”这样的完整请求。</p></details>
+<details class="technical"><summary>“那个可以自己选吗”　如何接上新问题</summary><p>上一句已有实质声音，但缺少完整分句回执时，系统可以知道已有内容发出，却不会把半句补写为完整助手消息。启用追问聚焦并满足约束时，旧问只辅助理解指代，最新问题优先。</p></details>
+<details class="technical"><summary>改成七点、四个人　哪些条件需要保留</summary><p>Java 在正式提交时更新时刻和人数，保留未改的日期、时段与座位偏好。单纯比较其他日期的费用不改原日期。只说“换到晚上”时先问具体几点，再把补报的钟点和“晚上”合在一起。只撤回人数修改时，恢复前一个人数，其他条件继续有效。同一句内连续改口，只保留最新的条件。中间值不进入撤回栈，审批时不能重新说成当前意向。同时保留和修改两项时逐项核对，条件没听清就追问。询问调整办法只保留备选，放弃后不再沿用，明确选择后才成为当前条件。重新预约会清除旧意向，所有偏好只在本通有效。命中座位保证询问时，在本地说明需要商家确认，不调用文字模型，也不承诺留位。</p></details>
+<details class="technical"><summary>短窗复听　如何减少识别等待</summary><p>声音端可合并同一窗口的特征计算与预填充。每次逐词读取结果，保留模型原有形状和停止条件。用户补充后重新核对有效音频，不能把前一句的词元当成后一句。Java 继续决定是否提交。</p></details>
+<details class="technical"><summary>还没出声就收到补充　如何避免抢答</summary><p>新发声会挡住旧答首帧。没有实质语音回执时，不附加“用户已听到上一答”的标记。系统依据更新后的原话判断补充、更正或另起话题。</p></details>
+</section>
+<section aria-labelledby="fail">
+<h2 id="fail"><span>06</span>故障影响一轮回答，还是整通电话</h2>
+<p>接通检查、连续无声计数与费用处置适用于 Java 控制模式。首个非全零发帧回执清零计数。是否听到切题回答仍需回听。</p>
+<div class="sheet"><table>
+<thead><tr><th scope="col">边界</th><th scope="col">触发条件</th><th scope="col">处理</th></tr></thead>
+<tbody>
+<tr><th scope="row">接通前检查</th><td>配置失效、数据库不可用，或余额不足以承担最小预占。</td><td>拒绝接通，不提交文字请求。通过检查后，每次请求仍需事务预占。</td></tr>
+<tr><th scope="row">单轮失败</th><td>没有获准的分句、匹配的合成失败或数字全零。</td><td>结束当前回答，保留已完整发出的分句。连接健康时继续接听。</td></tr>
+<tr><th scope="row">连续无声或无法恢复</th><td>连续两轮应答无声，或本通授权、版本、清算失效。用户打断不计入失败。</td><td>停止新请求，只尝试一次本地提示。提示发完、失败或达到八秒时限后结束并释放。</td></tr>
+<tr><th scope="row">生成停滞</th><td>超过 18 秒没有回答进展。</td><td>没有待播和在途帧时撤销本答。仍有播放积压时进入后端故障路径。</td></tr>
+<tr><th scope="row">可选检测器失效</th><td>双路下检测器断开、帧序错误或运行时落后超过 1.28 秒音频。已握手的首拍最多可在 3.2 秒内追上，识别不用等它。</td><td>保持本通识别、合成和播放状态。恢复后从下一通重新核验，旧结果不补入本通。</td></tr>
+<tr><th scope="row">必选连接失效</th><td>传输中断、强制判轮落后超过 3.2 秒音频、必选消息协议矛盾。</td><td>终止受影响的后端并释放资源，已失效的连接不能继承上一通状态。</td></tr>
+<tr><th scope="row">双接入切换</th><td>已配对的接入一侧失效，但同一业务内线仍然存活。</td><td>条件满足时由另一侧接续。若业务进程也已丢失，不能依靠备用接入恢复模型记忆。</td></tr>
+</tbody></table></div>
+</section>
+<section aria-labelledby="diagnostics">
+<h2 id="diagnostics"><span>07</span>一通电话为什么慢，为什么没回答</h2>
+<p class="guide">接入、判轮、识别、文字、合成和发送回执共享内部通话号与轮次。电话结束后，后台将有限记录写入独立 MySQL 表。网页只读取已有证据。</p>
+<div class="changes">
+<article><h3>停声到回答</h3><p>先看句末到提交，再看首段准备、合成等待、播放等候。预合成和起草可以并行，时间区间重叠时不相加。</p></article>
+<article><h3>空答与撤销</h3><p>首帧静音和实际起音分别判断。空答发生时让已开口的承接语说完，主动插话仍优先。仅有承接语时，原问计失败。</p></article>
+<article><h3>发出与实收</h3><p>日常电话不录音，证据止于中控发出。有双轨的合成电话可按来电和实收时间核对，缺少的阶段保留空值。</p></article>
+</div>
+</section>
+<details id="paths">
+<summary>查看图中 20 条连线对应的源码位置</summary>
+<p class="guide">图示为 Java 控制模式。入口包为 <code>com.remond.speechgateway</code>，文字客户端由 <code>components/llm</code> 单独构建，Python 模型入口位于 <code>inference/</code>。表中按类名和方法定位。</p>
+<div class="sheet"><table>
+<thead><tr><th scope="col">序号</th><th scope="col">方向</th><th scope="col">数据或动作</th><th scope="col">实现入口</th></tr></thead>
+<tr><td>01</td><th scope="row">终端 → 直连接入</th><td>信令与上行</td><td><code>SipUdpServer · BrowserSip</code></td></tr>
+<tr><td>02</td><th scope="row">直连接入 → 终端</th><td>下行语音</td><td><code>GatewaySession · MediaCoreSession</code></td></tr>
+<tr><td>03</td><th scope="row">直连接入 → 会话控制</th><td>音频与回执</td><td><code>AtdSpeechCall.offerInput · receipt</code></td></tr>
+<tr><td>04</td><th scope="row">会话控制 → 直连接入</th><td>播音或撤回</td><td><code>AtdSpeechCall.play · cancelOutput</code></td></tr>
+<tr><td>05</td><th scope="row">会话控制 → Fish ATD</th><td>语音与播音状态</td><td><code>AtdSocket.send · detector.stream</code></td></tr>
+<tr><td>06</td><th scope="row">Fish ATD → 会话控制</th><td>逐拍标签</td><td><code>detector.result_tick · DetectorEvents.accept</code></td></tr>
+<tr><td>07</td><th scope="row">会话控制 → 本机识别</th><td>识别窗口</td><td><code>RecognitionWindow.request · AudioHistory.slice</code></td></tr>
+<tr><td>08</td><th scope="row">本机识别 → 会话控制</th><td>转写文字</td><td><code>LoopbackInference.recognize · RecognitionWindow.result</code></td></tr>
+<tr><td>09</td><th scope="row">会话控制 → 本机合成</th><td>待合成分句</td><td><code>ReplyAudio · LoopbackInference.synthesize</code></td></tr>
+<tr><td>10</td><th scope="row">本机合成 → 会话控制</th><td>合成音频</td><td><code>ReplyAudio.deliver · AtdSpeechCall.enqueue</code></td></tr>
+<tr><td>11</td><th scope="row">会话控制 → MySQL</th><td>预占与结算</td><td><code>MysqlVoiceStore.reserve · settle</code></td></tr>
+<tr><td>12</td><th scope="row">MySQL → 会话控制</th><td>配置与额度</td><td><code>MysqlVoiceStore.load · ModelProfile</code></td></tr>
+<tr><td>13</td><th scope="row">会话控制 → 文字组件</th><td>提示与取消</td><td><code>MeteredModel.start · Request.cancel</code></td></tr>
+<tr><td>14</td><th scope="row">文字组件 → 会话控制</th><td>增量与用量</td><td><code>LanguageModel.Call · MeteredModel.settle</code></td></tr>
+<tr><td>15</td><th scope="row">文字组件 → 文字模型</th><td>文字请求</td><td><code>ChatCompletionsModel.prepare · StreamingCall.execute</code></td></tr>
+<tr><td>16</td><th scope="row">文字模型 → 文字组件</th><td>文字流</td><td><code>ChatStream.read · accept</code></td></tr>
+<tr><td>17</td><th scope="row">文字组件 → 本机小模型</th><td>当前普通问句</td><td><code>WaitingCue.arm · LocalPhraseSelector.select</code></td></tr>
+<tr><td>18</td><th scope="row">本机小模型 → 文字组件</th><td>短语或静默</td><td><code>LocalPhraseSelector.decode · CueLibrary.lookup</code></td></tr>
+<tr><td>19</td><th scope="row">文字组件 → TEN Q4</th><td>当前短稿</td><td><code>TenEvidence.observe · LocalTenModel.prepare</code></td></tr>
+<tr><td>20</td><th scope="row">TEN Q4 → 文字组件</th><td>句末意见</td><td><code>LocalTenModel.decode · TenEvidence.hold</code></td></tr>
+</table></div>
+</details>
+<footer><a href="#top">返回架构图</a><a href="#turn">判轮规则</a><a href="#break">插话处理</a><span>部署、参数及接口说明见仓库 docs/README.md</span></footer>
+</main></body></html>

@@ -1,0 +1,48 @@
+# 放在现有本机 8080 server 内。渲染时替换 @SITE@、@SEAT@，均为本机绝对路径。
+location = /voice-center { return 302 /voice-center/; }
+
+location /voice-center/ {
+    if ($host !~ "^(127\.0\.0\.1|localhost)$") { return 403; }
+    allow 127.0.0.1;
+    allow ::1;
+    deny all;
+    limit_except GET { deny all; }
+    alias "@SITE@/";
+    index index.html;
+    autoindex off;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'" always;
+
+    location = /voice-center/seat.json {
+        if ($host !~ "^(127\.0\.0\.1|localhost)$") { return 403; }
+        if ($http_x_voice_console != 1) { return 403; }
+        alias "@SEAT@";
+        access_log off;
+    }
+    location /voice-center/archive/ {
+        if ($host !~ "^(127\.0\.0\.1|localhost)$") { return 403; }
+        if ($http_x_voice_console != 1) { return 403; }
+        alias "@SITE@/archive/";
+        access_log off;
+    }
+    location ~ "^/voice-center/api/(?<atd_route>live|calls|calls/(?:ledger-)?[a-f0-9-]{36}|recording/[a-f0-9-]{36}\.wav)$" {
+        if ($host !~ "^(127\.0\.0\.1|localhost)$") { return 403; }
+        if ($http_x_voice_console != 1) { return 403; }
+        if ($request_method != GET) { return 405; }
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        access_log off;
+        proxy_set_header Host 127.0.0.1:19792;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header Forwarded "";
+        proxy_connect_timeout 1s;
+        proxy_read_timeout 5s;
+        proxy_pass http://127.0.0.1:19792/v1/diagnostics/$atd_route$is_args$args;
+    }
+}

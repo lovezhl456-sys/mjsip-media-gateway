@@ -1,0 +1,415 @@
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+@@ -20,6 +20,7 @@
+ 
+ package org.restcomm.media.core.rtp;
+ 
++import java.util.function.Predicate;
+ import java.io.IOException;
+ import java.net.InetSocketAddress;
+ import java.net.SocketAddress;
+@@ -213,9 +214,13 @@
+         this.transmitter.setPlaybackGeneration(generation);
+     }
+ 
++    public boolean hasPendingAudio(long generation, Predicate<Runnable> matchesReceipt) {
++        return this.transmitter.hasPendingAudio(generation, matchesReceipt);
++    }
++
+     /** Use the scheduler clock for one fixed-duration audio frame per output cycle. */
+-    public void enableAudioPlayoutClock() {
+-        this.transmitter.enableAudioPlayoutClock();
++    public void enableAudioPlayoutClock(java.util.concurrent.ScheduledExecutorService pacer, Runnable dropRecorder) {
++        this.transmitter.enableAudioPlayoutClock(pacer, dropRecorder);
+     }
+ 
+     /**
+@@ -518,6 +523,7 @@
+     }
+ 
+     public void close() {
++        this.transmitter.deactivate();
+         if (rtcpMux) {
+             this.rtcpHandler.leaveRtpSession();
+         }
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+@@ -24,6 +24,12 @@
+ import java.net.PortUnreachableException;
+ import java.nio.ByteBuffer;
+ import java.nio.channels.DatagramChannel;
++import java.util.ArrayDeque;
++import java.util.concurrent.RejectedExecutionException;
++import java.util.concurrent.ScheduledFuture;
++import java.util.concurrent.TimeUnit;
++import java.util.function.Consumer;
++import java.util.function.Predicate;
+ 
+ import org.apache.logging.log4j.LogManager;
+ import org.apache.logging.log4j.Logger;
+@@ -31,6 +37,7 @@
+ import org.restcomm.media.core.rtp.secure.DtlsHandler;
+ import org.restcomm.media.core.rtp.statistics.RtpStatistics;
+ import org.restcomm.media.core.scheduler.PriorityQueueScheduler;
++import java.util.concurrent.ScheduledExecutorService;
+ import org.restcomm.media.core.sdp.format.AVProfile;
+ import org.restcomm.media.core.sdp.format.RTPFormat;
+ import org.restcomm.media.core.sdp.format.RTPFormats;
+@@ -46,6 +53,11 @@
+ public class RtpTransmitter {
+ 	private static final java.security.SecureRandom PLAYOUT_RANDOM = new java.security.SecureRandom();
+ 	
++	// Nominal RTP playout remains 20 ms. Keep a minimum spacing during scheduler catch-up.
++	private static final long MIN_AUDIO_SPACING_NANOS =
++			TimeUnit.MILLISECONDS.toNanos(PriorityQueueScheduler.MEDIA_CYCLE_MILLIS / 2);
++	private static final int MAX_PENDING_AUDIO_FRAMES = 32;
++
+ 	private static final Logger LOGGER = LogManager.getLogger(RtpTransmitter.class);
+ 	
+ 	// Channel properties
+@@ -74,8 +86,17 @@
+ 	private long audioTimestampOffset;
+ 	private long lastSentAudioCycle = -1;
+ 	private final Object audioSendLock = new Object();
++	private final ArrayDeque<PendingAudio> pendingAudio = new ArrayDeque<>();
++	private ScheduledExecutorService pacingScheduler;
++	private Runnable pacingDropRecorder;
++	private ScheduledFuture<?> audioWakeup;
++	private long wakeupVersion;
++	private long lastQueuedAudioCycle = -1;
++	private long lastSentAudioNanos;
++	private boolean audioActive;
++	private boolean sendingAudio;
+ 	private long playbackGeneration = Frame.NO_PLAYBACK_GENERATION;
+-	private java.util.function.Consumer<RtpPacket> sentAudioListener;
++	private volatile Consumer<RtpPacket> sentAudioListener;
+ 	private long dtmfTimestamp;
+ 	private long dtmfDuration;
+ 	private int sequenceNumber;
+@@ -95,18 +116,37 @@
+ 		this.secure = false;
+ 	}
+ 	
+-	void setSentAudioListener(java.util.function.Consumer<RtpPacket> listener) {
++	void setSentAudioListener(Consumer<RtpPacket> listener) {
+ 		this.sentAudioListener = listener;
+ 	}
+ 
++	boolean hasPendingAudio(long generation, Predicate<Runnable> matchesReceipt) {
++		synchronized (audioSendLock) {
++			if (playbackGeneration != generation) {
++				return false;
++			}
++			for (PendingAudio audio : pendingAudio) {
++				if (matchesReceipt.test(audio.frame.getTransmitCallback())) {
++					return true;
++				}
++			}
++			return false;
++		}
++	}
++
+ 	void setPlaybackGeneration(long generation) {
+ 		synchronized (audioSendLock) {
+-			playbackGeneration = generation;
+-		}
+-	}
+-
+-	void enableAudioPlayoutClock() {
++			if (playbackGeneration != generation) {
++				playbackGeneration = generation;
++				clearPendingAudio(false);
++			}
++		}
++	}
++
++	void enableAudioPlayoutClock(ScheduledExecutorService pacer, Runnable dropRecorder) {
+ 		if (!useAudioPlayoutClock) {
++			this.pacingScheduler = pacer;
++			this.pacingDropRecorder = dropRecorder;
+ 			useAudioPlayoutClock = true;
+ 			audioTimestampOffset = Integer.toUnsignedLong(PLAYOUT_RANDOM.nextInt());
+ 			sequenceNumber = PLAYOUT_RANDOM.nextInt(1 << 16);
+@@ -114,8 +154,10 @@
+ 	}
+ 
+ 	public void setFormatMap(final RTPFormats rtpFormats) {
+-		this.dtmfSupported = rtpFormats.contains(AVProfile.telephoneEventsID);
+-		this.formats = rtpFormats;
++		synchronized (audioSendLock) {
++			this.dtmfSupported = rtpFormats.contains(AVProfile.telephoneEventsID);
++			this.formats = rtpFormats;
++		}
+ 	}
+ 	
+ 	public RTPOutput getRtpOutput() {
+@@ -127,28 +169,41 @@
+ 	}
+ 	
+ 	public void enableSrtp(final DtlsHandler handler) {
+-		this.secure = true;
+-		this.dtlsHandler = handler;
++		synchronized (audioSendLock) {
++			this.secure = true;
++			this.dtlsHandler = handler;
++		}
+ 	}
+ 
+ 	public void disableSrtp() {
+-		this.secure = false;
+-		this.dtlsHandler = null;
++		synchronized (audioSendLock) {
++			this.secure = false;
++			this.dtlsHandler = null;
++		}
+ 	}
+ 	
+ 	public void activate() {
++		synchronized (audioSendLock) {
++			audioActive = true;
++		}
+ 		this.rtpOutput.activate();
+ 		this.dtmfOutput.activate();
+ 	}
+ 	
+ 	public void deactivate() {
++		synchronized (audioSendLock) {
++			audioActive = false;
++			clearPendingAudio(false);
++			this.dtmfSupported = false;
++		}
+ 		this.rtpOutput.deactivate();
+ 		this.dtmfOutput.deactivate();
+-		this.dtmfSupported = false;
+ 	}
+ 	
+ 	public void setChannel(final DatagramChannel channel) {
+-		this.channel = channel;
++		synchronized (audioSendLock) {
++			this.channel = channel;
++		}
+ 	}
+ 	
+ 	private boolean isConnected() {
+@@ -167,14 +222,31 @@
+ 	}
+ 	
+ 	public void clear() {
+-		this.timestamp = -1;
+-		this.firstAudioCycle = -1;
+-		this.lastSentAudioCycle = -1;
+-		this.dtmfTimestamp = -1;
+-		this.dtmfDuration = -1;
+-		// Reset format in case connection is reused.
+-		// Otherwise it would point to incorrect codec.
+-		this.currentFormat = null;
++		synchronized (audioSendLock) {
++			clearPendingAudio(false);
++			this.timestamp = -1;
++			this.firstAudioCycle = -1;
++			this.lastSentAudioCycle = -1;
++			this.lastSentAudioNanos = 0;
++			this.dtmfTimestamp = -1;
++			this.dtmfDuration = -1;
++			this.currentFormat = null;
++		}
++	}
++
++	private void clearPendingAudio(boolean recordDrop) {
++		if (audioWakeup != null) {
++			wakeupVersion++;
++			audioWakeup.cancel(false);
++			audioWakeup = null;
++		}
++		while (!pendingAudio.isEmpty()) {
++			pendingAudio.removeFirst().frame.recycle();
++			if (recordDrop) {
++				pacingDropRecorder.run();
++			}
++		}
++		lastQueuedAudioCycle = -1;
+ 	}
+ 	
+ 	private boolean send(RtpPacket packet) throws IOException {
+@@ -208,6 +280,12 @@
+ 	}
+ 	
+ 	public void sendDtmf(Frame frame) {
++		synchronized (audioSendLock) {
++			sendDtmfLocked(frame);
++		}
++	}
++
++	private void sendDtmfLocked(Frame frame) {
+ 		if (!this.dtmfSupported) {
+ 			frame.recycle();
+ 			return;
+@@ -262,23 +340,111 @@
+ 		Runnable transmitCallback = frame.getTransmitCallback();
+ 		try {
+ 			synchronized (audioSendLock) {
+-				if (!sendAudio(frame)) {
++				if (useAudioPlayoutClock) {
++					enqueuePacedAudio(frame);
+ 					return;
+ 				}
+-			}
+-			// The output task owns the packet. Run callbacks outside the cutover lock.
+-			if (sentAudioListener != null) {
+-				sentAudioListener.accept(rtpPacket);
+-			}
+-			if (transmitCallback != null) {
+-				transmitCallback.run();
+-			}
++				if (!sendAudio(frame, -1)) {
++					return;
++				}
++			}
++			notifyAudioSent(transmitCallback);
+ 		} catch (Exception e) {
+ 			LOGGER.error(e.getMessage(), e);
+ 		}
+ 	}
+ 
+-	private boolean sendAudio(Frame frame) {
++	private void enqueuePacedAudio(Frame frame) {
++		long cycle = scheduler.getMediaCycle();
++		if (!audioActive || frame.getPlaybackGeneration() != playbackGeneration || cycle == lastQueuedAudioCycle) {
++			frame.recycle();
++			return;
++		}
++		if (pendingAudio.size() == MAX_PENDING_AUDIO_FRAMES) {
++			frame.recycle();
++			pacingDropRecorder.run();
++			return;
++		}
++		lastQueuedAudioCycle = cycle;
++		pendingAudio.addLast(new PendingAudio(frame, cycle));
++		schedulePacedAudio();
++	}
++
++	private long nanosUntilAudioSend() {
++		return lastSentAudioCycle == -1 ? 0 :
++				Math.max(0, MIN_AUDIO_SPACING_NANOS - (System.nanoTime() - lastSentAudioNanos));
++	}
++
++	private void schedulePacedAudio() {
++		if (pendingAudio.isEmpty() || audioWakeup != null || sendingAudio) {
++			return;
++		}
++		long version = ++wakeupVersion;
++		try {
++			audioWakeup = pacingScheduler.schedule(() -> sendPacedAudio(version),
++					nanosUntilAudioSend(), TimeUnit.NANOSECONDS);
++		} catch (RejectedExecutionException stopped) {
++			clearPendingAudio(true);
++		}
++	}
++
++	private void sendPacedAudio(long version) {
++		boolean sending = false;
++		try {
++			Runnable callback;
++			synchronized (audioSendLock) {
++				if (version != wakeupVersion) {
++					return;
++				}
++				audioWakeup = null;
++				if (pendingAudio.isEmpty() || nanosUntilAudioSend() > 0) {
++					schedulePacedAudio();
++					return;
++				}
++
++				// Hold the sending slot until the receipt has used the packet, even across a cut.
++				sendingAudio = true;
++				sending = true;
++				PendingAudio next = pendingAudio.removeFirst();
++				callback = next.frame.getTransmitCallback();
++				if (!sendAudio(next.frame, next.cycle)) {
++					return;
++				}
++			}
++			notifyAudioSent(callback);
++		} catch (Exception e) {
++			LOGGER.error(e.getMessage(), e);
++		} finally {
++			if (sending) {
++				synchronized (audioSendLock) {
++					sendingAudio = false;
++					schedulePacedAudio();
++				}
++			}
++		}
++	}
++
++	private void notifyAudioSent(Runnable callback) {
++		Consumer<RtpPacket> listener = sentAudioListener;
++		if (listener != null) {
++			listener.accept(rtpPacket);
++		}
++		if (callback != null) {
++			callback.run();
++		}
++	}
++
++	private static final class PendingAudio {
++		private final Frame frame;
++		private final long cycle;
++
++		private PendingAudio(Frame frame, long cycle) {
++			this.frame = frame;
++			this.cycle = cycle;
++		}
++	}
++
++	private boolean sendAudio(Frame frame, long cycle) {
+ 		// A cut and the UDP submission share this lock. Drop stale frames before consuming RTP state.
+ 		if (frame.getPlaybackGeneration() != playbackGeneration) {
+ 			frame.recycle();
+@@ -303,11 +469,9 @@
+ 			rtpClock.setClockRate(currentFormat.getClockRate());
+ 		}
+ 
+-		long cycle = -1;
+ 		boolean startsTalkspurt = false;
+ 		long nextTimestamp;
+ 		if (useAudioPlayoutClock) {
+-			cycle = scheduler.getMediaCycle();
+ 			if (cycle == lastSentAudioCycle) {
+ 				frame.recycle();
+ 				return false;
+@@ -333,6 +497,9 @@
+ 		frame.recycle();
+ 		try {
+ 			if (isConnected() && send(rtpPacket)) {
++				if (useAudioPlayoutClock) {
++					lastSentAudioNanos = System.nanoTime();
++				}
+ 				lastSentAudioCycle = cycle;
+ 				return true;
+ 			}
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
+@@ -20,6 +20,7 @@
+ 
+ package org.restcomm.media.core.rtp.channels;
+ 
++import java.util.function.Predicate;
+ import org.restcomm.media.core.component.audio.AudioComponent;
+ import org.restcomm.media.core.component.oob.OOBComponent;
+ import org.restcomm.media.core.rtp.ChannelsManager;
+@@ -47,8 +48,12 @@
+ 		this.rtpChannel.setPlaybackGeneration(generation);
+ 	}
+ 
+-	public void enableAudioPlayoutClock() {
+-		this.rtpChannel.enableAudioPlayoutClock();
++	public boolean hasPendingAudio(long generation, Predicate<Runnable> matchesReceipt) {
++		return this.rtpChannel.hasPendingAudio(generation, matchesReceipt);
++	}
++
++	public void enableAudioPlayoutClock(java.util.concurrent.ScheduledExecutorService pacer, Runnable dropRecorder) {
++		this.rtpChannel.enableAudioPlayoutClock(pacer, dropRecorder);
+ 	}
+ 
+ 	public AudioComponent getAudioComponent() {

@@ -1,0 +1,143 @@
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
+@@ -25,6 +25,7 @@
+ import java.net.PortUnreachableException;
+ import java.net.SocketAddress;
+ import java.nio.ByteBuffer;
++import java.nio.channels.ClosedChannelException;
+ import java.nio.channels.DatagramChannel;
+ import java.nio.channels.SelectionKey;
+ import java.util.Queue;
+@@ -46,7 +47,7 @@
+ 	
+ 	// Data channel where data will be received and transmitted
+ 	protected SelectionKey selectionKey;
+-	protected DatagramChannel dataChannel;
++	protected volatile DatagramChannel dataChannel;
+ 
+ 	// Registered protocol handlers. Used for multiplexing.
+ 	protected final PacketHandlerPipeline handlers;
+@@ -56,7 +57,22 @@
+ 	private final ByteBuffer receiveBuffer;
+ 	
+ 	// Data that is pending for writing
+-	private final Queue<byte[]> pendingData;
++	private final Queue<Reply> pendingData;
++
++    // 发送前可能已经挂断或换绑。应答持有原通道，不能改用新会话的地址。
++    private static final class Reply {
++        final DatagramChannel transport;
++        final byte[] data;
++
++        Reply(DatagramChannel transport, byte[] data) {
++            this.transport = transport;
++            this.data = data;
++        }
++    }
++
++    private boolean current(DatagramChannel transport) {
++        return transport != null && transport == dataChannel && transport.isOpen();
++    }
+ 
+ 	public MultiplexedChannel() {
+ 		this.handlers = new PacketHandlerPipeline();
+@@ -129,8 +145,12 @@
+ 	}
+ 	
+     protected void queueData(final byte[] data) {
+-        if (data != null && data.length > 0) {
+-            this.pendingData.offer(data);
++        queueReply(dataChannel, data);
++    }
++
++    private void queueReply(DatagramChannel transport, byte[] data) {
++        if (data != null && data.length > 0 && current(transport)) {
++            pendingData.offer(new Reply(transport, data));
+         }
+     }
+ 	
+@@ -159,15 +179,17 @@
+ 	
+ 	@Override
+ 	public void receive() throws IOException {
++		final DatagramChannel transport = dataChannel;
++		if (!current(transport)) return;
+ 		// Get buffer ready to read new data
+ 		this.receiveBuffer.clear();
+ 
+ 		// Read data from channel
+ 		int dataLength = 0;
+ 		try {
+-			SocketAddress remotePeer = dataChannel.receive(this.receiveBuffer);
+-			if (!isConnected() && remotePeer != null) {
+-				connect(remotePeer);
++			SocketAddress remotePeer = transport.receive(this.receiveBuffer);
++			if (!transport.isConnected() && remotePeer != null && current(transport)) {
++				transport.connect(remotePeer);
+ 			}
+ 			dataLength = this.receiveBuffer.position();
+ 		} catch (PortUnreachableException unreachable) {
+@@ -178,6 +200,7 @@
+ 		}
+ 
+ 		// Stop if socket was shutdown or error occurred
++		if (!current(transport)) return;
+ 		if (dataLength == -1) {
+ 			close();
+ 			return;
+@@ -193,7 +216,19 @@
+ 				try {
+ 					// Let the handler process the incoming packet.
+ 					// A response MAY be provided as result.
+-					byte[] response = handler.handle(dataCopy, dataLength, 0, (InetSocketAddress) dataChannel.getLocalAddress(), (InetSocketAddress) dataChannel.getRemoteAddress());
++					if (!current(transport)) return;
++					final InetSocketAddress local;
++					final InetSocketAddress remote;
++					try {
++						local = (InetSocketAddress) transport.getLocalAddress();
++						remote = (InetSocketAddress) transport.getRemoteAddress();
++					} catch (ClosedChannelException closed) {
++						// 只消化原通道已被释放的并发关闭，其他地址读取错误仍向上传递。
++						if (!current(transport)) return;
++						throw closed;
++					}
++					if (!current(transport)) return;
++					byte[] response = handler.handle(dataCopy, dataLength, 0, local, remote);
+ 					
+ 					/*
+ 					 * If handler intends to send a response to the remote peer,
+@@ -201,7 +236,7 @@
+ 					 * Selection Key is writable!
+ 					 */
+ 					if (response != null && response.length > 0) {
+-						queueData(response);
++						queueReply(transport, response);
+ 					}
+ 				} catch (PacketHandlerException e) {
+ 					logger.error("Could not handle incoming packet: " + e.getMessage());
+@@ -216,13 +251,18 @@
+ 
+     @Override
+     public void send() throws IOException {
+-        byte[] data = this.pendingData.poll();
+-        if (data != null) {
+-            ByteBuffer buffer = ByteBuffer.wrap(data);
+-            this.dataChannel.send(buffer, this.dataChannel.getRemoteAddress());
+-
+-            // Keep sending queued data, recursive style
+-            send();
++        Reply reply;
++        while ((reply = pendingData.poll()) != null) {
++            final DatagramChannel transport = reply.transport;
++            if (!current(transport)) continue;
++            try {
++                SocketAddress peer = transport.getRemoteAddress();
++                if (peer != null && current(transport)) {
++                    transport.send(ByteBuffer.wrap(reply.data), peer);
++                }
++            } catch (ClosedChannelException closed) {
++                if (current(transport)) throw closed;
++            }
+         }
+     }
+ 	

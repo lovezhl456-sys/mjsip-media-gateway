@@ -1,0 +1,210 @@
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/rfc2833/DtmfInput.java b/rtp/src/main/java/org/restcomm/media/core/rtp/rfc2833/DtmfInput.java
+index 851b08586..00beb54d4 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/rfc2833/DtmfInput.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/rfc2833/DtmfInput.java
+@@ -23,6 +23,9 @@
+ package org.restcomm.media.core.rtp.rfc2833;
+ 
+ import java.util.ArrayList;
++import java.util.Iterator;
++import java.util.LinkedHashSet;
++import java.util.Set;
+ 
+ import org.restcomm.media.core.component.AbstractSource;
+ import org.restcomm.media.core.component.oob.OOBInput;
+@@ -41,6 +44,7 @@ import org.restcomm.media.core.spi.memory.Memory;
+ public class DtmfInput extends AbstractSource {
+    
+ 	private static final long serialVersionUID = 1648858097848867435L;
++	private static final int RECENT_EVENT_LIMIT = 64;
+ 
+ 	private final static AudioFormat dtmf = FormatFactory.createAudioFormat("telephone-event", 8000);
+ 	private long period = 20000000L;
+@@ -49,14 +53,7 @@ public class DtmfInput extends AbstractSource {
+     private ArrayList<Frame> frameBuffer=new ArrayList<Frame>(5);
+     private Frame currFrame;
+     
+-    private byte currTone=(byte)0xFF;
+-    private int latestDuration=0;
+-    private int latestSeq=0;
+-    
+-    private boolean hasEndOfEvent;
+-    private long endTime=0;
+-    private int endSeq=0;
+-    
++    private final Set<EventKey> recentEvents = new LinkedHashSet<EventKey>();
+     private int eventDuration=0;
+     byte[] data = new byte[4];
+     
+@@ -90,69 +87,19 @@ public class DtmfInput extends AbstractSource {
+     
+     public void write(RtpPacket event) 
+     {
+-    	//obtain payload        
++		// telephone-event 的事件身份由 SSRC、RTP timestamp 和 event code 共同确定。
++		// sequence、duration 与 E bit 只描述同一事件的更新，不能用于判断新按键。
++		if(event.getPayloadLength()!=packetSize)
++			return;
++
++		//obtain payload
+         event.getPayload(data, 0);
+-        
+-        if(data.length==0)
++
++        EventKey eventKey = new EventKey(event.getSyncSource(), event.getTimestamp(), data[0]);
++        if(!remember(eventKey))
+         	return;
+-    	
+-    	boolean endOfEvent=false;
+-        if(data.length>1)
+-            endOfEvent=(data[1] & 0X80)!=0;
+-        
+-       //lets ignore end of event packets
+-        if(endOfEvent)
+-        {
+-        	hasEndOfEvent=true;
+-        	endTime=event.getTimestamp();
+-        	endSeq=event.getSeqNumber();
+-        	return;                                       
+-        }
+-        
+-        eventDuration=(data[2]<<8) | (data[3] & 0xFF);    	
+-    	
+-        //lets update sync data , allowing same tone come after 160ms from previous tone , not including end of tone
+-        if(currTone==data[0])
+-        {
+-        	if(hasEndOfEvent)
+-        	{
+-        		if((event.getSeqNumber()<=endSeq && event.getSeqNumber()>(endSeq-8)))
+-        			//out of order , belongs to same event 
+-        			//if comes after end of event then its new one
+-        			return;
+-        	}
+-        	else
+-        	{
+-        		if((event.getSeqNumber()<(latestSeq+8)) && event.getSeqNumber()>(latestSeq-8))
+-        		{
+-        			if(event.getSeqNumber()>latestSeq)
+-        			{
+-        				latestSeq=event.getSeqNumber();
+-        				latestDuration=eventDuration;
+-        			}
+-        		
+-        			return;
+-        		}
+-        	
+-        		if(eventDuration<(latestDuration+1280) && eventDuration>(latestDuration-1280))        		
+-        		{
+-        			if(eventDuration>latestDuration)
+-        			{
+-        				latestSeq=event.getSeqNumber();
+-        				latestDuration=eventDuration;
+-        			}
+-        		
+-        			return;
+-        		}
+-        	}
+-        }
+-        
+-        hasEndOfEvent=false;
+-    	endTime=0;
+-    	endSeq=0;
+-        latestSeq=event.getSeqNumber();
+-        latestDuration=eventDuration;
+-        currTone=data[0];
++
++        // 即使只收到 E-bit 包，也能凭完整事件身份上报一次，避免首包丢失造成漏键。
+         for(int i=0;i<7;i++)
+         {
+         	currFrame = Memory.allocate(packetSize);
+@@ -162,12 +109,12 @@ public class DtmfInput extends AbstractSource {
+         	eventDuration=(short)(160*i);
+         	newData[2]=(byte)((eventDuration>>8) & 0xFF);
+         	newData[3]=(byte)(eventDuration & 0xFF);        	
+-        	currFrame.setSequenceNumber(event.getSeqNumber()+i);
++			currFrame.setSequenceNumber((event.getSeqNumber()+i) & 0xFFFF);
+         	currFrame.setOffset(0);
+             currFrame.setLength(packetSize);
+             currFrame.setFormat(dtmf);
+             currFrame.setDuration(period);
+-            currFrame.setTimestamp(clock.convertToAbsoluteTime(event.getTimestamp() + 20*i));
++            currFrame.setTimestamp(clock.convertToAbsoluteTime((event.getTimestamp() + 20*i) & 0xFFFFFFFFL));
+             frameBuffer.add(currFrame);                       
+         }
+         
+@@ -180,12 +127,12 @@ public class DtmfInput extends AbstractSource {
+         	eventDuration=(short)(160*i);
+         	newData[2]=(byte)((eventDuration>>8) & 0xFF);
+         	newData[3]=(byte)(eventDuration & 0xFF);
+-        	currFrame.setSequenceNumber(event.getSeqNumber()+i);
++			currFrame.setSequenceNumber((event.getSeqNumber()+i) & 0xFFFF);
+         	currFrame.setOffset(0);
+             currFrame.setLength(packetSize);
+             currFrame.setFormat(dtmf);
+             currFrame.setDuration(period);
+-            currFrame.setTimestamp(clock.convertToAbsoluteTime(event.getTimestamp() + 20*i));
++            currFrame.setTimestamp(clock.convertToAbsoluteTime((event.getTimestamp() + 20*i) & 0xFFFFFFFFL));
+             frameBuffer.add(currFrame);                       
+         }
+         
+@@ -204,11 +151,54 @@ public class DtmfInput extends AbstractSource {
+     @Override
+     public void reset() 
+     {
+-    	hasEndOfEvent=false;
+-    	endTime=0;
+-    	endSeq=0;
+-    	latestSeq=0;
+-    	latestDuration=0;
+-		currTone=(byte)0xFF;		
++		recentEvents.clear();
++    }
++
++    private boolean remember(EventKey eventKey)
++    {
++        if(!recentEvents.add(eventKey))
++            return false;
++
++        if(recentEvents.size()>RECENT_EVENT_LIMIT)
++        {
++            Iterator<EventKey> iterator=recentEvents.iterator();
++            iterator.next();
++            iterator.remove();
++        }
++        return true;
++    }
++
++    private static final class EventKey
++    {
++        private final long ssrc;
++        private final long timestamp;
++        private final byte tone;
++
++        private EventKey(long ssrc,long timestamp,byte tone)
++        {
++            this.ssrc=ssrc;
++            this.timestamp=timestamp;
++            this.tone=tone;
++        }
++
++        @Override
++        public boolean equals(Object other)
++        {
++            if(this==other)
++                return true;
++            if(!(other instanceof EventKey))
++                return false;
++            EventKey that=(EventKey)other;
++            return this.ssrc==that.ssrc && this.timestamp==that.timestamp && this.tone==that.tone;
++        }
++
++        @Override
++        public int hashCode()
++        {
++            int result=(int)(ssrc ^ (ssrc >>> 32));
++            result=31*result+(int)(timestamp ^ (timestamp >>> 32));
++            result=31*result+tone;
++            return result;
++        }
+     }
+ }

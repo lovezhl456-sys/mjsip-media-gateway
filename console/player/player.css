@@ -1,0 +1,195 @@
+.atd-player {
+  --ap-ink: var(--ink, #19233a);
+  --ap-muted: var(--muted, #647187);
+  --ap-line: var(--line, #dfe5ee);
+  --ap-bg: var(--bg, #f4f6fa);
+  --ap-panel: var(--panel, #fff);
+  --ap-accent: var(--accent, #525bd6);
+  --ap-left: #5763da;
+  --ap-right: var(--teal, #088c7c);
+  --ap-tint: color-mix(in srgb, var(--ap-accent) 9%, var(--ap-panel));
+  container: player / inline-size;
+  display: grid;
+  gap: 9px;
+  color: var(--ap-ink);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+html[data-theme="dark"] .atd-player { --ap-left: #9aa6ff; color-scheme: dark }
+.atd-player *, .atd-player *::before, .atd-player *::after { box-sizing: border-box }
+.atd-player [hidden] { display: none }
+.atd-player button, .atd-player select {
+  margin: 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 520;
+  line-height: 1.2;
+  color: inherit;
+  cursor: pointer;
+  background: var(--ap-panel);
+  border: 1px solid var(--ap-line);
+  border-radius: 7px;
+  height: 30px;
+  padding: 0 8px;
+  white-space: nowrap;
+  box-shadow: none;
+}
+.atd-player button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+}
+.atd-player button:disabled, .atd-player select:disabled { opacity: .43; cursor: default }
+.atd-player button:not(:disabled):hover, .atd-player select:not(:disabled):hover {
+  background: var(--ap-tint);
+  border-color: color-mix(in srgb, var(--ap-accent) 44%, var(--ap-line));
+}
+.atd-player :focus-visible { outline: 2px solid var(--ap-accent); outline-offset: 2px }
+.atd-player svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.atd-player .ap-tools, .atd-player .ap-actions, .atd-player .ap-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.atd-player .ap-play {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--ap-accent);
+  color: var(--ap-panel);
+}
+.atd-player .ap-play:not(:disabled):hover { background: color-mix(in srgb, var(--ap-accent) 87%, var(--ap-ink)) }
+.atd-player .ap-play svg { width: 18px; height: 18px; fill: currentColor; stroke-width: 1.1 }
+.atd-player .ap-clock { font-size: 12px; color: var(--ap-muted); white-space: nowrap }
+.atd-player .ap-clock strong { font-size: 15px; font-weight: 650; color: var(--ap-ink) }
+.atd-player .ap-modes {
+  margin-left: auto;
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--ap-bg);
+  border: 1px solid var(--ap-line);
+}
+.atd-player .ap-modes button {
+  height: 24px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  padding: 0 9px;
+  color: var(--ap-muted);
+}
+.atd-player .ap-modes button[aria-pressed="true"] {
+  background: var(--ap-panel);
+  color: var(--ap-ink);
+  box-shadow: 0 1px 3px #1723411f;
+  font-weight: 650;
+}
+.atd-player .ap-modes [data-mode="left"][aria-pressed="true"] { color: var(--ap-left) }
+.atd-player .ap-modes [data-mode="right"][aria-pressed="true"] { color: var(--ap-right) }
+.atd-player .ap-speed { width: 72px }
+.atd-player .ap-wave { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: start; padding-right: 5px }
+.atd-player .ap-names, .atd-player .ap-track { display: grid; grid-template-rows: 35px 35px; gap: 4px }
+.atd-player .ap-names span { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px }
+.atd-player .ap-names span::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50% }
+.atd-player .ap-left { color: var(--ap-left) }
+.atd-player .ap-right { color: var(--ap-right) }
+.atd-player[data-mode="left"] .ap-right, .atd-player[data-mode="right"] .ap-left { opacity: .36 }
+.atd-player .ap-track {
+  position: relative;
+  grid-template-rows: 35px 35px 15px;
+  touch-action: none;
+  user-select: none;
+  min-width: 0;
+  overflow: visible;
+  cursor: crosshair;
+}
+.atd-player .ap-track[aria-disabled="true"] { cursor: default; opacity: .45 }
+.atd-player .ap-track canvas {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 35px;
+  min-width: 0;
+  border-radius: 4px;
+  background:
+    linear-gradient(transparent calc(50% - .5px), color-mix(in srgb, currentColor 24%, transparent) 50%, transparent calc(50% + .5px)),
+    repeating-linear-gradient(90deg, var(--ap-line) 0 1px, transparent 1px 20%),
+    color-mix(in srgb, currentColor 4%, transparent);
+}
+.atd-player .ap-needle, .atd-player .ap-highlight {
+  position: absolute;
+  top: 0;
+  bottom: 19px;
+  pointer-events: none;
+}
+.atd-player .ap-highlight {
+  border-inline: 1px solid color-mix(in srgb, var(--ap-accent) 42%, transparent);
+  background: color-mix(in srgb, var(--ap-accent) 6%, transparent);
+}
+.atd-player .ap-needle { z-index: 1; background: var(--ap-ink); width: 1.5px; transform: translateX(-50%) }
+.atd-player .ap-needle::before {
+  position: absolute;
+  content: "";
+  left: 50%;
+  top: -2px;
+  transform: translateX(-50%);
+  border-top: 6px solid var(--ap-ink);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+}
+.atd-player .ap-ticks { position: relative; color: var(--ap-muted); font-size: 10px; line-height: 15px }
+.atd-player .ap-ticks span { position: absolute; transform: translateX(-50%) }
+.atd-player .ap-ticks span:first-child { transform: none }
+.atd-player .ap-ticks span:last-child { transform: translateX(-100%) }
+.atd-player .ap-actions { gap: 6px }
+.atd-player .ap-points { display: flex; align-items: center; gap: 1px }
+.atd-player .ap-points button { border: 0; background: transparent; color: var(--ap-muted) }
+.atd-player .ap-points button:not(:disabled) { color: var(--ap-ink) }
+.atd-player .ap-points [data-cue="startAt"]:not(:disabled) { color: var(--ap-left) }
+.atd-player .ap-points [data-cue="replyAt"]:not(:disabled) { color: var(--ap-right) }
+.atd-player .ap-turn { width: 88px }
+.atd-player .ap-range { width: 88px }
+.atd-player .ap-mark, .atd-player .ap-loop { width: 30px; padding: 0; color: var(--ap-muted) }
+.atd-player .ap-mark { margin-left: auto }
+.atd-player .ap-actions button[aria-pressed="true"], .atd-player .ap-replay {
+  background: var(--ap-tint);
+  color: var(--ap-accent);
+  border-color: color-mix(in srgb, var(--ap-accent) 28%, var(--ap-line));
+}
+.atd-player .ap-info {
+  color: var(--ap-muted);
+  font-size: 11px;
+  min-height: 15px;
+  justify-content: space-between;
+}
+.atd-player .ap-extent { white-space: nowrap }
+.atd-player.ap-failed .ap-wave, .atd-player.ap-failed .ap-actions { display: none }
+@container player (max-width: 575px) {
+  .atd-player .ap-actions { gap: 4px }
+  .atd-player .ap-points button { padding-inline: 5px }
+  .atd-player .ap-turn, .atd-player .ap-range { width: 75px; padding-inline: 4px }
+  .atd-player .ap-wave { grid-template-columns: 68px minmax(0, 1fr) }
+  .atd-player .ap-modes button { padding-inline: 6px }
+}
+@container player (max-width: 449px) {
+  .atd-player .ap-actions, .atd-player .ap-tools { flex-wrap: wrap }
+  .atd-player .ap-points { order: 2; flex-basis: 100% }
+  .atd-player .ap-clock span { display: none }
+  .atd-player .ap-info { flex-wrap: wrap }
+}

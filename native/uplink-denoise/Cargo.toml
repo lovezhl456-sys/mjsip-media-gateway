@@ -1,0 +1,11 @@
+[package]
+name = "mjsip-uplink-denoise"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+nnnoiseless = { version = "=0.5.2", default-features = false }

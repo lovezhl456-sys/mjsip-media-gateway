@@ -1,0 +1,191 @@
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java b/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
+@@ -66,13 +66,14 @@
+     private RtpClock rtpClock;
+     // first received sequence number
+     private long isn = -1;
++    private long latestTimestamp;
+ 
+     // allowed jitter
+     private long jitterBufferSize;
+ 
+     // packet arrival dead line measured on RTP clock.
+-    // initial value equals to infinity
+-    private long arrivalDeadLine = 0;
++    // No deadline until a frame has been played.
++    private long arrivalDeadLine = Long.MIN_VALUE;
+ 
+     // packet arrival dead line measured on RTP clock.
+     // initial value equals to infinity
+@@ -120,20 +121,16 @@
+         this.ready = new AtomicBoolean(false);
+     }
+ 
+-    private void initJitter(RtpPacket firstPacket) {
+-        long arrival = rtpClock.getLocalRtpTime();
+-        long firstPacketTimestamp = firstPacket.getTimestamp();
+-        currentTransit = arrival - firstPacketTimestamp;
++    private void initJitter(long timestamp) {
++        currentTransit = rtpClock.getLocalRtpTime() - timestamp;
+     }
+ 
+     /**
+      * Calculates the current network jitter, which is an estimate of the statistical variance of the RTP data packet
+      * interarrival time: http://tools.ietf.org/html/rfc3550#appendix-A.8
+      */
+-    private void estimateJitter(RtpPacket newPacket) {
+-        long arrival = rtpClock.getLocalRtpTime();
+-        long newPacketTimestamp = newPacket.getTimestamp();
+-        long transit = arrival - newPacketTimestamp;
++    private void estimateJitter(long timestamp) {
++        long transit = rtpClock.getLocalRtpTime() - timestamp;
+         long d = transit - currentTransit;
+         if (d < 0) {
+             d = -d;
+@@ -209,13 +206,17 @@
+             }
+         }
+ 
+-        // if this is first packet then synchronize clock
++        long timestamp = packet.getTimestamp();
+         if (isn == -1) {
+-            rtpClock.synchronize(packet.getTimestamp());
++            latestTimestamp = timestamp;
++            rtpClock.synchronize(timestamp);
+             isn = packet.getSeqNumber();
+-            initJitter(packet);
++            initJitter(timestamp);
+         } else {
+-            estimateJitter(packet);
++            // Map the 32-bit timestamp into the cycle nearest the newest packet.
++            timestamp = latestTimestamp + (int) (timestamp - latestTimestamp);
++            latestTimestamp = Math.max(latestTimestamp, timestamp);
++            estimateJitter(timestamp);
+         }
+ 
+         // update clock rate
+@@ -224,9 +225,9 @@
+         // drop outstanding packets
+         // packet is outstanding if its timestamp of arrived packet is less
+         // then consumer media time
+-        if (packet.getTimestamp() < this.arrivalDeadLine) {
+-            if (logger.isTraceEnabled()) {
+-                logger.trace("drop packet: dead line=" + arrivalDeadLine + ", packet time=" + packet.getTimestamp() + ", seq="
++        if (timestamp < this.arrivalDeadLine) {
++            if (logger.isTraceEnabled()) {
++                logger.trace("drop packet: dead line=" + arrivalDeadLine + ", packet time=" + timestamp + ", seq="
+                         + packet.getSeqNumber() + ", payload length=" + packet.getPayloadLength() + ", format="
+                         + this.format.toString());
+             }
+@@ -235,7 +236,7 @@
+             // checking if not dropping too much
+             droppedInRaw++;
+             if (droppedInRaw == QUEUE_SIZE / 2 || queue.size() == 0) {
+-                arrivalDeadLine = 0;
++                arrivalDeadLine = Long.MIN_VALUE;
+             } else {
+                 return;
+             }
+@@ -246,7 +247,7 @@
+         f.setHeader(null);
+         f.setSequenceNumber(packet.getSeqNumber());
+         // here time is in milliseconds
+-        f.setTimestamp(rtpClock.convertToAbsoluteTime(packet.getTimestamp()));
++        f.setTimestamp(rtpClock.convertToAbsoluteTime(timestamp));
+         f.setOffset(0);
+         f.setLength(packet.getPayloadLength());
+         packet.getPayload(f.getData(), 0);
+@@ -260,7 +261,7 @@
+             droppedInRaw = 0;
+ 
+             // find correct position to insert a packet
+-            // use timestamp since its always positive
++            // Frames carry extended timestamps across rollover.
+             int currIndex = queue.size() - 1;
+             while (currIndex >= 0 && queue.get(currIndex).getTimestamp() > f.getTimestamp()) {
+                 currIndex--;
+@@ -397,7 +398,6 @@
+             if (logger.isTraceEnabled()) {
+                 logger.trace("Read last packet from Jitter Buffer.");
+             }
+-            // arrivalDeadLine = 0;
+             // set it as 1 ms since otherwise will be dropped by pipe
+             frame.setDuration(1);
+         }
+@@ -437,7 +437,7 @@
+     public void restart() {
+         reset();
+         this.ready.set(false);
+-        arrivalDeadLine = 0;
++        arrivalDeadLine = Long.MIN_VALUE;
+         dropCount = 0;
+         droppedInRaw = 0;
+         format = null;
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpMember.java b/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpMember.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpMember.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpMember.java
+@@ -104,7 +104,7 @@
+ 
+ 		// Jitter
+ 		this.currentTransit = 0;
+-		this.jitter = -1;
++		this.jitter = 0;
+ 
+ 		// RTCP
+ 		this.lastSrTimestamp = 0;
+@@ -341,7 +341,8 @@
+ 	 */
+ 	private void estimateJitter(RtpPacket packet) {
+ 		long transit = rtpClock.getLocalRtpTime() - packet.getTimestamp();
+-		long d = transit - this.currentTransit;
++		// RTP timestamp differences wrap at 32 bits even when calculated using longs.
++		long d = (int) (transit - this.currentTransit);
+ 		this.currentTransit = transit;
+ 		
+ 		if(d < 0) {
+@@ -375,7 +376,7 @@
+     }
+     
+     private boolean updateSequence(int sequence) {
+-    	int delta = Math.abs(sequence - this.highestSequence);
++    	int delta = (sequence - this.highestSequence) & (RTP_SEQ_MOD - 1);
+ 
+     	/*
+          * Source is not valid until MIN_SEQUENTIAL packets with
+@@ -383,7 +384,7 @@
+          */
+     	if(this.probation > 0) {
+     		// packet is in sequence
+-    		if(sequence == this.highestSequence + 1) {
++    		if (delta == 1) {
+     			this.probation--;
+     			this.highestSequence = sequence;
+     			
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+@@ -247,16 +247,13 @@
+ 			rtpClock.setClockRate(currentFormat.getClockRate());
+ 		}
+ 
+-		// ignore frames with duplicate timestamp
+-		if (frame.getTimestamp() / 1000000L == timestamp) {
+-			frame.recycle();
+-			return;
+-		}
+-
+-		// convert to milliseconds first
+-		timestamp = frame.getTimestamp() / 1000000L;
+-		// convert to rtp time units
+-		timestamp = rtpClock.convertToRtpTime(timestamp);
++		long nextTimestamp = rtpClock.convertToRtpTime(frame.getTimestamp() / 1000000L);
++		if (nextTimestamp == timestamp) {
++			frame.recycle();
++			return;
++		}
++
++		timestamp = nextTimestamp;
+ 		rtpPacket.wrap(false, currentFormat.getID(), this.sequenceNumber++, timestamp, this.statistics.getSsrc(), frame.getData(), frame.getOffset(), frame.getLength());
+ 
+ 		Runnable transmitCallback = frame.getTransmitCallback();

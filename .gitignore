@@ -1,0 +1,17 @@
+target/
+.m2/
+.idea/
+.vscode/
+*.iml
+.DS_Store
+*.log
+__pycache__/
+*.pyc
+*.pid
+hs_err_pid*
+replay_pid*
+.env
+.env.*
+!.env.example
+
+.local/

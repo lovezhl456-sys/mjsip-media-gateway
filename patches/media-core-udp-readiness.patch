@@ -1,0 +1,69 @@
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
+index 3f4115801..282ea147a 100644
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
+@@ -91,6 +91,8 @@ public class UdpManager {
+     public interface PollObserver {
+         default void polled(int selector, long elapsedNanos) {}
+         default void failed(int selector) {}
++        /** A selection cycle completed, including cycles with no ready channels. */
++        default void completed(int selector) {}
+     }
+
+     private static final class MediaRegistration {
+@@ -570,7 +572,9 @@ public class UdpManager {
+             }
+             long began = System.nanoTime();
+             try {
+-                poll();
++                if (poll()) {
++                    pollObserver.completed(index);
++                }
+             } catch (ClosedSelectorException error) {
+                 if (active) {
+                     pollObserver.failed(index);
+@@ -581,18 +585,18 @@ public class UdpManager {
+             }
+         }
+
+-        private void poll() {
++        private boolean poll() {
+             if (active) {
+                 try {
+                     // Select channels enabled for reading operation (without blocking!)
+                     int selected = localSelector.selectNow();
+                     if (selected == 0) {
+-                        return;
++                        return active;
+                     }
+                 } catch (IOException e) {
+                     pollObserver.failed(index);
+                     logger.error("Could not select channels from Selector!", e);
+-                    return;
++                    return false;
+                 }
+
+                 // Iterate over selected channels
+@@ -663,6 +667,7 @@ public class UdpManager {
+                 }
+                 localSelector.selectedKeys().clear();
+             }
++            return active;
+         }
+     }
+
+diff --git a/scheduler/src/main/java/org/restcomm/media/core/scheduler/ServiceScheduler.java b/scheduler/src/main/java/org/restcomm/media/core/scheduler/ServiceScheduler.java
+index 42d35f9f7..3dee9ff80 100644
+--- a/scheduler/src/main/java/org/restcomm/media/core/scheduler/ServiceScheduler.java
++++ b/scheduler/src/main/java/org/restcomm/media/core/scheduler/ServiceScheduler.java
+@@ -122,6 +122,10 @@ public class ServiceScheduler implements Scheduler {
+         }
+     }
+
++    public boolean isRunning() {
++        return this.started;
++    }
++
+     @Override
+     public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+         ScheduledExecutorService current = this.executor;

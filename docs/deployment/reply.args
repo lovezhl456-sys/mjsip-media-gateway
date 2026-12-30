@@ -1,0 +1,3 @@
+-Dmjsip.atd.recheckWarm=true
+-Dmjsip.atd.focusAfterAudio=true
+-Dmjsip.atd.replyHead=true

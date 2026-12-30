@@ -1,0 +1,250 @@
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java
+index b46498d68..41f26a799 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java
+@@ -158,7 +158,7 @@ public class RtcpHandler implements PacketHandler {
+      * 
+      * The participant adds its own SSRC to the member table.
+      */
+-    public void joinRtpSession() {
++    public synchronized void joinRtpSession() {
+         if (!this.joined.get()) {
+             // Schedule first RTCP packet
+             long t = this.statistics.rtcpInterval(this.initial.get());
+@@ -171,7 +171,7 @@ public class RtcpHandler implements PacketHandler {
+         }
+     }
+ 
+-    public void leaveRtpSession() {
++    public synchronized void leaveRtpSession() {
+         if (this.joined.get()) {
+             this.joined.set(false);
+ 
+@@ -370,27 +370,32 @@ public class RtcpHandler implements PacketHandler {
+         this.statistics.onRtcpReceive(rtcpPacket);
+ 
+         if (RtcpPacketType.RTCP_BYE.equals(rtcpPacket.getPacketType())) {
+-            if (RtcpPacketType.RTCP_REPORT.equals(this.scheduledTask.getPacketType())) {
+-                /*
+-                 * To make the transmission rate of RTCP packets more adaptive to changes in group membership, the following
+-                 * "reverse reconsideration" algorithm SHOULD be executed when a BYE packet is received that reduces members to
+-                 * a value less than pmembers
+-                 */
+-                if (this.statistics.getMembers() < this.statistics.getPmembers()) {
+-                    long tc = this.statistics.getCurrentTime();
+-                    this.tn = tc + (this.statistics.getMembers() / this.statistics.getPmembers()) * (this.tn - tc);
+-                    this.tp = tc - (this.statistics.getMembers() / this.statistics.getPmembers()) * (tc - this.tp);
+-
+-                    // Reschedule the next report for time tn
+-                    rescheduleRtcp(this.scheduledTask, this.tn);
+-                    this.statistics.confirmMembers();
+-                }
+-            }
++            reconsiderAfterBye();
+         }
+         // RTCP handler does not send replies
+         return null;
+     }
+ 
++    private synchronized void reconsiderAfterBye() {
++        if (this.joined.get() && this.scheduledTask != null
++                && RtcpPacketType.RTCP_REPORT.equals(this.scheduledTask.getPacketType())) {
++            /*
++             * To make the transmission rate of RTCP packets more adaptive to changes in group membership, the following
++             * "reverse reconsideration" algorithm SHOULD be executed when a BYE packet is received that reduces members to
++             * a value less than pmembers
++             */
++            if (this.statistics.getMembers() < this.statistics.getPmembers()) {
++                long tc = this.statistics.getCurrentTime();
++                this.tn = tc + (this.statistics.getMembers() / this.statistics.getPmembers()) * (this.tn - tc);
++                this.tp = tc - (this.statistics.getMembers() / this.statistics.getPmembers()) * (tc - this.tp);
++
++                // Reschedule the next report for time tn
++                rescheduleRtcp(this.scheduledTask, this.tn);
++                this.statistics.confirmMembers();
++            }
++        }
++    }
++
+     private void sendRtcpPacket(RtcpPacket packet) throws IOException {
+         // Do NOT attempt to send packet if have not joined RTP session
+         if(this.joined.get()) {
+@@ -548,30 +553,7 @@ public class RtcpHandler implements PacketHandler {
+             long tc = statistics.getCurrentTime();
+             switch (this.packetType) {
+                 case RTCP_REPORT:
+-                    if (joined.get()) {
+-                        t = statistics.rtcpInterval(RtcpHandler.this.initial.get());
+-                        RtcpHandler.this.tn = RtcpHandler.this.tp + t;
+-
+-                        if (tn <= tc) {
+-                            // Send currently scheduled packet and update statistics
+-                            RtcpPacket report = RtcpPacketFactory.buildReport(statistics);
+-                            sendRtcpPacket(report);
+-
+-                            tp = tc;
+-
+-                            /*
+-                             * We must redraw the interval. Don't reuse the one computed above, since its not actually
+-                             * distributed the same, as we are conditioned on it being small enough to cause a packet to be
+-                             * sent.
+-                             */
+-                            t = statistics.rtcpInterval(initial.get());
+-                            tn = tc + t;
+-                        }
+-
+-                        // schedule next packet (only if still in RTP session)
+-                        scheduleRtcp(tn, RtcpPacketType.RTCP_REPORT);
+-                        statistics.confirmMembers();
+-                    }
++                    sendReport(tc);
+                     break;
+ 
+                 case RTCP_BYE:
+@@ -600,6 +582,38 @@ public class RtcpHandler implements PacketHandler {
+             }
+         }
+ 
++        private void sendReport(long tc) throws IOException {
++            synchronized (RtcpHandler.this) {
++                if (!currentReport()) {
++                    return;
++                }
++                tn = tp + statistics.rtcpInterval(initial.get());
++                if (tn > tc) {
++                    scheduleNextReport();
++                    return;
++                }
++            }
++
++            RtcpPacket report = RtcpPacketFactory.buildReport(statistics);
++            synchronized (RtcpHandler.this) {
++                if (currentReport()) {
++                    sendRtcpPacket(report);
++                    tp = tc;
++                    // Draw the next interval independently of the one used to send this report.
++                    tn = tc + statistics.rtcpInterval(initial.get());
++                    scheduleNextReport();
++                }
++            }
++        }
++
++        private boolean currentReport() {
++            return joined.get() && scheduledTask == this;
++        }
++
++        private void scheduleNextReport() {
++            scheduleRtcp(tn, RtcpPacketType.RTCP_REPORT);
++            statistics.confirmMembers();
++        }
+     }
+ 
+     /**
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpPacketFactory.java b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpPacketFactory.java
+index 214df25d7..adb0fee80 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpPacketFactory.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpPacketFactory.java
+@@ -97,10 +97,9 @@ public class RtcpPacketFactory {
+ 		RtcpSenderReport senderReport = new RtcpSenderReport(padding, ssrc, ntpSec, ntpFrac, rtpTs, psent, osent);
+ 		
+ 		// Add receiver reports for each registered member
+-		List<Long> members = statistics.getMembersList();
+-		for (Long memberSsrc : members) {
+-			if (ssrc != memberSsrc) {
+-				RtpMember memberStats = statistics.getMember(memberSsrc.longValue());
++		List<RtpMember> members = statistics.snapshotMembers();
++		for (RtpMember memberStats : members) {
++			if (ssrc != memberStats.getSsrc()) {
+ 				RtcpReportBlock rcvrReport = buildSubReceiverReport(memberStats);
+ 				senderReport.addReceiverReport(rcvrReport);
+ 			}
+@@ -120,10 +119,9 @@ public class RtcpPacketFactory {
+ 		long ssrc = statistics.getSsrc();
+ 		
+ 		// Add receiver reports for each registered member
+-		List<Long> members = statistics.getMembersList();
+-		for (Long memberSsrc : members) {
+-			if (ssrc != memberSsrc) {
+-				RtpMember memberStats = statistics.getMember(memberSsrc.longValue());
++		List<RtpMember> members = statistics.snapshotMembers();
++		for (RtpMember memberStats : members) {
++			if (ssrc != memberStats.getSsrc()) {
+ 				RtcpReportBlock rcvrReport = buildSubReceiverReport(memberStats);
+ 				report.addReceiverReport(rcvrReport);
+ 			}
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpStatistics.java b/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpStatistics.java
+index efba5299f..e5534c43b 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpStatistics.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpStatistics.java
+@@ -113,8 +113,8 @@ public class RtpStatistics {
+ 	 * against packet loss.
+ 	 */
+ 	private final Map<Long, RtpMember> membersMap;
+-	private int pmembers;
+-	private int members;
++	private volatile int pmembers;
++	private volatile int members;
+ 	
+ 	private final List<Long> sendersList;
+ 	private int senders;
+@@ -404,6 +404,12 @@ public class RtpStatistics {
+ 		return copy;
+ 	}
+ 
++	public List<RtpMember> snapshotMembers() {
++		synchronized (this.membersMap) {
++			return new ArrayList<RtpMember>(this.membersMap.values());
++		}
++	}
++
+ 	public boolean isMember(long ssrc) {
+ 		synchronized (this.membersMap) {
+ 			return this.membersMap.containsKey(Long.valueOf(ssrc));
+@@ -415,15 +421,16 @@ public class RtpStatistics {
+ 	}
+ 	
+ 	private RtpMember addMember(long ssrc, String cname) {
+-		RtpMember member = getMember(ssrc);
+-		if (member == null) {
+-			synchronized (this.membersMap) {
++		synchronized (this.membersMap) {
++			Long key = Long.valueOf(ssrc);
++			RtpMember member = this.membersMap.get(key);
++			if (member == null) {
+ 				member = new RtpMember(this.rtpClock, ssrc, cname);
+-				this.membersMap.put(Long.valueOf(ssrc), member);
++				this.membersMap.put(key, member);
+ 				this.members++;
+ 			}
++			return member;
+ 		}
+-		return member;
+ 	}
+ 
+ 	private void removeMember(long ssrc) {
+@@ -543,12 +550,8 @@ public class RtpStatistics {
+ 		this.rtpTimestamp = -1;
+ 
+ 		// RTCP statistics
+-		this.senders = 0;
+-		this.sendersList.clear();
+-		this.pmembers = 1;
+-		this.members = 1;
+-		this.membersMap.clear();
+-		this.membersMap.put(Long.valueOf(this.ssrc), new RtpMember(this.rtpClock, this.ssrc));
++		clearSenders();
++		resetMembers();
+ 		this.rtcpBw = RTP_DEFAULT_BW * RTCP_BW_FRACTION;
+ 		this.rtcpAvgSize = RTCP_DEFAULT_AVG_SIZE;
+ 		this.rtcpNextPacketType = RtcpPacketType.RTCP_REPORT;
+@@ -688,7 +691,9 @@ public class RtpStatistics {
+ 				 * avg_rtcp_size is updated only for received BYE packets.
+ 				 * senders is NOT updated when RTP packets arrive; it remains 0.
+ 				 */
+-				this.members++;
++				synchronized (this.membersMap) {
++					this.members++;
++				}
+ 				break;
+ 
+ 			default:

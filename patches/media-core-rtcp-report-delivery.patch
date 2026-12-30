@@ -1,0 +1,50 @@
+--- a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java
+@@ -402,8 +402,8 @@
+     }
+ 
+     private void sendRtcpPacket(RtcpPacket packet) throws IOException {
+-        // Do NOT attempt to send packet if have not joined RTP session
+-        if(this.joined.get()) {
++        // 普通报告只在会话中发送。离开时 joined 已清零，仍需允许最后一个 BYE。
++        if (packet.hasBye() ? this.joined.get() : !this.joined.get()) {
+             return;
+         }
+         
+@@ -441,7 +441,10 @@
+             if (channel.isOpen() && channel.isConnected()) {
+                 // send packet
+                 // XXX Should register on RTP statistics IF sending fails!
+-                this.channel.send(this.byteBuffer, this.channel.getRemoteAddress());
++                int sent = this.channel.send(this.byteBuffer, this.channel.getRemoteAddress());
++                if (sent != dataLength) {
++                    throw new IOException("RTCP datagram was not accepted by the UDP channel");
++                }
+             } else {
+                 // cancel packet transmission
+                 if (logger.isDebugEnabled()) {
+@@ -537,8 +540,22 @@
+             try {
+                 onExpire();
+             } catch (IOException e) {
+-                logger.error("Cannot send scheduled RTCP report. Stopping handler.");
+-                reset();
++                // 报告和 BYE 走同一个任务。不能在活动会话里 reset，关闭由通道负责。
++                synchronized (RtcpHandler.this) {
++                    if (currentReport()) {
++                        logger.warn("RTCP report send failed, retrying at the next interval", e);
++                        tp = statistics.getCurrentTime();
++                        tn = tp + statistics.rtcpInterval(initial.get());
++                        scheduleNextReport();
++                    } else if (packetType == RtcpPacketType.RTCP_BYE) {
++                        if (e instanceof java.net.PortUnreachableException
++                                || e instanceof java.nio.channels.ClosedChannelException) {
++                            logger.debug("RTCP peer closed before BYE delivery", e);
++                        } else {
++                            logger.warn("RTCP BYE delivery failed during close", e);
++                        }
++                    }
++                }
+             }
+         }
+ 

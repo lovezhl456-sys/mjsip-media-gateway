@@ -1,0 +1,98 @@
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
+@@ -22,6 +22,7 @@
+ 
+ import java.io.IOException;
+ import java.net.InetSocketAddress;
++import java.net.PortUnreachableException;
+ import java.net.SocketAddress;
+ import java.nio.ByteBuffer;
+ import java.nio.channels.DatagramChannel;
+@@ -169,6 +170,9 @@
+ 				connect(remotePeer);
+ 			}
+ 			dataLength = this.receiveBuffer.position();
++		} catch (PortUnreachableException unreachable) {
++			// ICMP describes an earlier datagram. The local transport is still usable.
++			return;
+ 		} catch (IOException e) {
+ 			dataLength = -1;
+ 		}
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+@@ -403,6 +403,7 @@
+             }
+ 
+             connectImmediately = udpManager.connectImmediately((InetSocketAddress) address);
++            transmitter.setFixedPeer(connectImmediately);
+             if (connectImmediately) {
+                 try {
+                     this.dataChannel.connect(address);
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+@@ -94,6 +94,7 @@
+ 	private long lastQueuedAudioCycle = -1;
+ 	private long lastSentAudioNanos;
+ 	private boolean audioActive;
++	private boolean fixedPeer;
+ 	private boolean sendingAudio;
+ 	private long playbackGeneration = Frame.NO_PLAYBACK_GENERATION;
+ 	private volatile Consumer<RtpPacket> sentAudioListener;
+@@ -206,13 +207,24 @@
+ 		}
+ 	}
+ 	
++	void setFixedPeer(boolean fixedPeer) {
++		synchronized (audioSendLock) {
++			this.fixedPeer = fixedPeer;
++		}
++	}
++
+ 	private boolean isConnected() {
+ 		return this.channel != null && this.channel.isConnected();
+ 	}
+ 	
+-	private void disconnect() throws IOException {
+-		if(this.channel != null) {
+-			this.channel.disconnect();
++	private void onPortUnreachable() {
++		// A fixed SDP destination can become reachable after the first datagram.
++		if (!fixedPeer && channel != null) {
++			try {
++				channel.disconnect();
++			} catch (IOException failure) {
++				LOGGER.error(failure.getMessage(), failure);
++			}
+ 		}
+ 	}
+ 	
+@@ -324,13 +336,7 @@
+ 				send(oobPacket);
+ 			}
+ 		} catch (PortUnreachableException e) {
+-			try {
+-				// icmp unreachable received
+-				// disconnect and wait for new packet
+-				disconnect();
+-			} catch (IOException ex) {
+-				LOGGER.error(ex.getMessage(), ex);
+-			}
++			onPortUnreachable();
+ 		} catch (Exception e) {
+ 			LOGGER.error(e.getMessage(), e);
+ 		}
+@@ -504,13 +510,7 @@
+ 				return true;
+ 			}
+ 		} catch (PortUnreachableException e) {
+-			// icmp unreachable received
+-			// disconnect and wait for new packet
+-			try {
+-				disconnect();
+-			} catch (IOException ex) {
+-				LOGGER.error(ex.getMessage(), ex);
+-			}
++			onPortUnreachable();
+ 		} catch (IOException e) {
+ 			LOGGER.error(e.getMessage(), e);
+ 		}

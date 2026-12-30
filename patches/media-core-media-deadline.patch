@@ -1,0 +1,40 @@
+--- a/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java
++++ b/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java
+@@ -22,6 +22,9 @@
+ 
+ package org.restcomm.media.core.scheduler;
+ 
++import java.io.IOException;
++import java.io.UncheckedIOException;
++import java.nio.channels.Selector;
+ import java.util.ArrayList;
+ import java.util.List;
+ import java.util.concurrent.LinkedBlockingQueue;
+@@ -262,6 +265,14 @@
+             }
+ 
+             void coordinate() {
++                try (Selector timer = Selector.open()) {
++                    coordinate(timer);
++                } catch (IOException failure) {
++                    throw new UncheckedIOException("Media scheduler deadline wait failed", failure);
++                }
++            }
++
++            void coordinate(Selector timer) throws IOException {
+                 long period = urgent ? CRITICAL_CYCLE_NANOS : MEDIA_CYCLE_NANOS;
+                 long nextCycle = clock.getTime();
+                 while (running) {
+@@ -287,8 +298,10 @@
+                     }
+ 
+                     nextCycle += period;
+-                    while (running && nextCycle > clock.getTime()) {
+-                        LockSupport.parkNanos(nextCycle - clock.getTime());
++                    long remaining;
++                    while (running && (remaining = nextCycle - clock.getTime()) > 0) {
++                        // Rounding up avoids Selector.select(0), which has no timeout.
++                        timer.select(1 + TimeUnit.NANOSECONDS.toMillis(remaining - 1));
+                         // A live scheduler does not use interrupt as a wake-up signal.
+                         Thread.interrupted();
+                     }

@@ -1,0 +1,95 @@
+server:
+  address: ${HTTP_BIND_IP:127.0.0.1}
+  port: ${HTTP_PORT:8088}
+
+spring:
+  application:
+    name: speech-gateway-java
+
+logging:
+  level:
+    # The SDKs can log signed URLs, upstream response bodies, or transcript contents.
+    "org.apache.http.wire": "OFF"
+    "org.apache.http.headers": "OFF"
+    "com.tencent.asrv2": "OFF"
+    "com.tencent.core.ws": "OFF"
+    "com.alibaba.nls": "OFF"
+    "com.aliyuncs": "OFF"
+
+management:
+  metrics:
+    distribution:
+      percentiles:
+        "speech.gateway.streaming.latency": 0.95
+        "speech.gateway.media.open.duration": 0.95,0.99
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,speechGatewayHealth
+
+gateway:
+  sip:
+    bind-address: ${SIP_BIND_IP:127.0.0.1}
+    port: ${SIP_PORT:5070}
+    advertise-address: ${SIP_ADVERTISE_IP:127.0.0.1}
+    answer-delay-ms: ${SIP_ANSWER_DELAY_MS:0}
+    signaling-shards: ${SIP_SIGNALING_SHARDS:4}
+  media:
+    bind-address: ${RTP_BIND_IP:127.0.0.1}
+    advertise-address: ${RTP_ADVERTISE_IP:127.0.0.1}
+    min-port: ${RTP_MIN_PORT:40000}
+    max-port: ${RTP_MAX_PORT:40199}
+    jitter-buffer-ms: ${RTP_JITTER_MS:50}
+    rtp-timeout-seconds: ${RTP_TIMEOUT_SECONDS:30}
+    idle-keepalive: ${RTP_IDLE_KEEPALIVE:false}
+    scheduler-shards: ${MEDIA_SCHEDULER_SHARDS:1}
+  agent:
+    sample-rate: ${AGENT_SAMPLE_RATE:16000}
+    max-buffered-milliseconds: ${AGENT_MAX_BUFFERED_MS:2000}
+
+  speech:
+    mode: ${SPEECH_MODE:external}
+    api-base: ${SPEECH_API_BASE:https://api.openai.com/v1}
+    api-key: ${SPEECH_API_KEY:${OPENAI_API_KEY:}}
+    asr-model: ${ASR_MODEL:gpt-4o-mini-transcribe}
+    tts-model: ${TTS_MODEL:gpt-4o-mini-tts}
+    realtime-url: ${SPEECH_REALTIME_URL:wss://api.openai.com/v1/realtime}
+    realtime-model: ${REALTIME_MODEL:gpt-realtime-2.1}
+    live:
+      endpoint: ${OPENAI_LIVE_URL:wss://api.openai.com/v1/live/sessions}
+      api-key: ${OPENAI_API_KEY:}
+      http-proxy: ${OPENAI_LIVE_HTTP_PROXY:}
+    voice: ${SPEECH_VOICE:alloy}
+    reply-url: ${SPEECH_REPLY_URL:}
+    instructions: "${SPEECH_INSTRUCTIONS:Respond briefly in the caller's language.}"
+    moss:
+      url: ${MOSS_REALTIME_URL:wss://api.mosi.cn/v1/realtime}
+      interpret-url: ${MOSS_INTERPRET_URL:wss://api.mosi.cn/v1/realtime/interpret}
+      api-key: ${MOSS_API_KEY:}
+      model: ${MOSS_MODEL:moss-live-1.0}
+      voice-id: ${MOSS_VOICE_ID:}
+      persona-name: ${MOSS_PERSONA_NAME:}
+      persona-prompt: ${MOSS_PERSONA_PROMPT:}
+      instructions: ${MOSS_INSTRUCTIONS:}
+      max-connections: ${MOSS_MAX_CONNECTIONS:3}
+    streaming:
+      tencent-url: ${TENCENT_ASR_URL:wss://asr.cloud.tencent.com/asr/v2}
+      tencent-app-id: ${TENCENT_ASR_APP_ID:}
+      tencent-secret-id: ${TENCENT_ASR_SECRET_ID:}
+      tencent-secret-key: ${TENCENT_ASR_SECRET_KEY:}
+      aliyun-url: ${ALIYUN_NLS_URL:wss://nls-gateway-cn-beijing.aliyuncs.com/ws/v1}
+      aliyun-token-url: ${ALIYUN_NLS_TOKEN_URL:https://nls-meta.cn-shanghai.aliyuncs.com/}
+      aliyun-app-key: ${ALIYUN_NLS_APP_KEY:}
+      aliyun-access-id: ${ALIYUN_AK_ID:}
+      aliyun-access-secret: ${ALIYUN_AK_SECRET:}
+      aliyun-voice: ${ALIYUN_NLS_VOICE:xiaoyun}
+      aliyun-synthesis-timeout-ms: ${ALIYUN_NLS_SYNTHESIS_TIMEOUT_MS:12000}
+      reply-base: ${SPEECH_REPLY_RPC_BASE:}
+      reply-bearer-token: ${SPEECH_REPLY_RPC_TOKEN:}

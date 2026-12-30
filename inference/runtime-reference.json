@@ -1,0 +1,115 @@
+{
+  "reference": {
+    "fish_realtime": "062d240559d4446204c5b88ef2ceecc5de17580b",
+    "model_revisions": {
+      "realtime1-mini-atd": "3fd38d6f911f669452215168e4f97811acee70f7",
+      "Kokoro-82M-bf16": "a71e4d38b236d968966a2002c4c895dbd12b1c3c"
+    },
+    "python": "3.12.13"
+  },
+  "packages": {
+    "aiohttp": "3.14.5",
+    "numpy": "2.5.5",
+    "torch": "2.16.0",
+    "mlx": "0.33.0",
+    "mlx-metal": "0.33.0",
+    "mlx-lm": "0.32.2",
+    "mlx-audio": "0.6.12",
+    "sherpa-onnx": "1.13.8",
+    "sherpa-onnx-core": "1.13.8",
+    "av": "19.1.0",
+    "transformers": "5.27.1",
+    "huggingface-hub": "2.8.0",
+    "tokenizers": "0.23.3",
+    "safetensors": "0.8.0",
+    "misaki": "0.9.4",
+    "pypinyin": "0.55.0",
+    "jieba": "0.42.1",
+    "cn2an": "0.5.24",
+    "ordered-set": "4.1.0",
+    "phonemizer-fork": "3.3.2",
+    "espeakng-loader": "0.2.4",
+    "spacy": "3.8.21",
+    "en-core-web-sm": "3.8.0",
+    "num2words": "0.5.14",
+    "regex": "2026.12.10",
+    "scipy": "1.18.1",
+    "soundfile": "0.14.0",
+    "librosa": "1.0.1",
+    "tqdm": "4.70.2"
+  },
+  "python_files": {
+    "realtime/atd_server/__init__.py": "71bc2b9a5ceb749327cadab13f97dc1602f5f12e80bf6893afcffeb69db4dd86",
+    "realtime/atd_server/events.py": "95d7f9247707936585713e5e6c6c704969eb47fbe28fc3e0514bfe0f22ee0433",
+    "realtime/atd_server/server.py": "9e607cc7908727faf28a72a47562315053a4df9e096fee101a283debe66fc551",
+    "realtime/atd_server/engine.py": "753cd55a00e2726f952aabe55b30447e17f3e3de218a6702b7c522879d3bdd44",
+    "local_mac/atd_mlx.py": "a4dbefb8348bc6962850325ec42636db09826329d899dc3958892b13e25d9d4e",
+    "local_mac/paths.py": "765e0aa6eda727aee5e5e5e7b75790e007e0233672d9486b1e3c1757b1c2eb8e",
+    "local_mac/metal_audio.py": "592d63f73d09e3e0fdbbfd01cb9029de061d4f44a4f7c2bd05721a4dd370bf73",
+    "local_mac/local_http.py": "d3946c4e8b32e3845fcfe5a4c36873c074be4f84ef762258b7ea9e345cadef29",
+    "local_mac/amphion_config.py": "bf6ea5c3681b6d2867f87a201dea1a51429cee7aed8a53ad5245232d7c520213",
+    "local_mac/amphion_audio.py": "157bff42c0d2b2df39e202804bf4dbe7ec154909f77464ddb092e404b0a48994",
+    "local_mac/cascade/__init__.py": "de2d4636ecd05b481df647c20a2dc2f5ead68c5597e5722d6a74e2b596ff8d20",
+    "local_mac/cascade/acoustics.py": "2528fac8f4966582dbecbf6a95947535083073ac2223703a555a36177e34d225",
+    "local_mac/cascade/pacing.py": "cb45040cba466984d168702a64886f04beb02a8fb89af40341e42f8a2619162d",
+    "local_mac/cascade/runtime/__init__.py": "067c5dae3ea4764f9730df2c9e1afd1edf7bb54a34ef41b9608630d568efa796",
+    "local_mac/cascade/runtime/decode.py": "f04dce1688ba83abd1132f2b6bd577bb19f6e086a40bd844d6a22d10d9d92bc8",
+    "local_mac/cascade/runtime/executor.py": "e1d912f972a44c8c40f7c91ded1e1ba038945760c3ac3ca02ae785accca4a4e9",
+    "local_mac/cascade/runtime/measurement.py": "9c83844f55d5016e62e57854b41c7bf4bc50c7588e1b9fbd8a4a483d243749d7",
+    "local_mac/conversation/__init__.py": "43e16ed6755710dcca39211f26b65997fa4a7f1376d8376dfda12a1b47491fe4",
+    "local_mac/conversation/numbers.py": "5e8cd58f1caf3eb994731937fc998d34433c480a8945296759ab95e9955b7fc7",
+    "local_mac/conversation/recognition.py": "b2d31ce04ba9d808f85629d232748f4f731acd56aa399efa1755b76923712287",
+    "local_mac/conversation/short_speech.py": "8891b8fef597ed466d51d5fb792f1597e951bd2b66fe0130b90d61437f7508a9",
+    "local_mac/models/realtime1-mini-atd/streaming_engine.py": "ced1f27f5132ee7b7a19154f413a97c74ee5a303ac9170ce925e9f27e34e77a4",
+    "local_mac/models/realtime1-mini-atd/audio_mel.py": "3148a46e6cb26d8b8853133ba3056f8d923d21f87d8fc929986d6ff1fedc1719",
+    "local_mac/models/realtime1-mini-atd/audio_encoder_fish_atd.py": "97f95042f65e61628924780d7c1d30c9066f78a85b1ef34aef7a7e49140efd81",
+    "local_mac/models/realtime1-mini-atd/configuration_fish_atd.py": "d28e3bbe3163f5d3d5e18928d815f05ae7a64ed21e6a21f3307d1b0eb95c8943",
+    "local_mac/models/realtime1-mini-atd/decode_chain.py": "26b78a8990e173579e00be7c61370380e808aede372646263a969df1f5afd1ed"
+  },
+  "model_files": {
+    "realtime1-mini-atd": {
+      "config.json": [5300, "b12197824f0c3e416b1a9ac87f03094b73baebe63bc1a2e39f8de1db0a397a79"],
+      "mel_calibration.json": [230, "542feac35e0097d1ad200d715d8b4bb8e6537ea1706d308a22a44501e4a10dd9"],
+      "model.safetensors.index.json": [87514, "10e1309b3119aa44315646fc9066e9cc2bcb0594230f3d502a46624694b712ab"],
+      "model-00001-of-00002.safetensors": [5355439768, "df1789e5ce032198cb610253147c4fb11b588cb4847e2dc99f7eb8dab81282cb"],
+      "model-00002-of-00002.safetensors": [4373662288, "b154c0d7de87c9cba3b47443f1999dd137e5722abfe7260a1ded81fc7051305e"]
+    },
+    "Qwen3-ASR-0.6B-8bit": {
+      "config.json": [7187, "5d104a945fed08728ab010f12bf3ce5ab4d0794bba276d81bff5bd83ae9d2be0"],
+      "tokenizer_config.json": [12487, "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c"],
+      "preprocessor_config.json": [330, "45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d"],
+      "merges.txt": [1671853, "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"],
+      "vocab.json": [2776833, "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"],
+      "model.safetensors.index.json": [71815, "caa32ece76c395ba241533eb4aceb0efbc72488ef3d8d2fd3c677ce068dad57d"],
+      "model.safetensors": [1006229426, "b5bfe4abc1b4c6e58b633096682ec2b6297298add1527119936107d211adf0e8"]
+    },
+    "SenseVoiceSmall-int8": {
+      "tokens.txt": [315894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"],
+      "model.int8.onnx": [239233841, "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"]
+    },
+    "Kokoro-82M-bf16": {
+      "config.json": [2351, "5abb01e2403b072bf03d04fde160443e209d7a0dad49a423be15196b9b43c17f"],
+      "kokoro-v1_0.safetensors": [327115152, "4e9ecdf03b8b6cf906070390237feda473dc13327cb8d56a43deaa374c02acd8"],
+      "voices/af_heart.safetensors": [522320, "2c1c733b0e6576c810e268d3e440c21dea4e0f0131a3ba4cfc98d7fe6136d094"],
+      "voices/zf_xiaoxiao.safetensors": [522320, "cf507ad2319c50121aca4755cd3b9793bde10eea9aa9caca6cb3b5914d5f258f"]
+    }
+  },
+  "package_files": {
+    "en-core-web-sm": {
+      "en_core_web_sm/en_core_web_sm-3.8.0/config.cfg": [5527, "65c545ca2da5bd4b87b22d4917318605360b37dee6ed6b18516a036f87319f79"],
+      "en_core_web_sm/en_core_web_sm-3.8.0/tok2vec/model": [6269370, "e84fc06eb319c94d28e460fc334e292120b01f18baa5dc8b50c977459820a090"],
+      "en_core_web_sm/en_core_web_sm-3.8.0/tagger/model": [19829, "1ec3d93f38cebe172f2b5c89d84be72856ce42c8f1a64f1699f1d98a771f36b7"],
+      "en_core_web_sm/en_core_web_sm-3.8.0/vocab/strings.json": [1103983, "b1966d1f07a05b68576df07f43f40203b4e11124ad82cc839e8312ad8d7fdae7"]
+    },
+    "misaki": {
+      "misaki/data/us_gold.json": [3000469, "dc414872a49a28ae6c141463d502fd945f3b2fde040484fdc47d00cc4612686f"],
+      "misaki/data/us_silver.json": [3099517, "de8f67be911bb6c659187b4a65fd966b6a30e56350e0f790d763210b053ac475"]
+    },
+    "mlx-audio": {
+      "mlx_audio/lm/generate.py": [14560, "b77d0507565bd52891b8cc08db4efd2ed88ce9444ffe96004409e354cb3f4457"],
+      "mlx_audio/lm/models/cache.py": [25346, "ab41054c4564784e7e131d7bd9c9e42a91b951bb4478d3a7ce8017ed3028e632"],
+      "mlx_audio/stt/models/qwen3_asr/qwen3_asr.py": [67038, "6aea07428dd7152e9068e22d47fa4a2f66eb4c492500b5e6a248729058da2bce"],
+      "mlx_audio/tts/models/kokoro/pipeline.py": [19848, "35a659013ac9005e439850cd5ab9668ebee6456bbeccc2c977d04d2d3e2522ac"]
+    }
+  }
+}

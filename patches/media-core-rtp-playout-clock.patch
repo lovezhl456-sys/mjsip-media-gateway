@@ -1,0 +1,210 @@
+diff --git a/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java b/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java
+--- a/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java
++++ b/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java
+@@ -118,6 +118,14 @@
+         this(null);
+     }
+ 
++    /** Duration of one complete media scheduling cycle. */
++    public static final long MEDIA_CYCLE_MILLIS = 20;
++
++    /** Logical clock shared by the input, mixer and output stages. */
++    public long getMediaCycle() {
++        return coreThread.mediaCycle;
++    }
++
+     public int getPoolSize()
+     {
+     	return workerThreads.length;
+@@ -248,6 +256,7 @@
+         private int currQueue=UDP_MANAGER_QUEUE;        
+         private AtomicInteger activeTasksCount=new AtomicInteger();
+         private long cycleStart=0;
++        private volatile long mediaCycle;
+         private int runIndex=0;
+         private Object LOCK=new Object();
+         
+@@ -272,7 +281,7 @@
+         	cycleStart = clock.getTime();
+         	while(active)
+         	{
+-        		long taskStart=cycleStart;
++                mediaCycle++;
+         		currQueue=MANAGEMENT_QUEUE;
+         		while(currQueue<=OUTPUT_QUEUE)
+     			{    		
+@@ -298,16 +307,16 @@
+         		
+         		//sleep till next cycle
+         		cycleDuration=clock.getTime() - cycleStart;
+-        		if(cycleDuration<20000000L)
++                if(cycleDuration<MEDIA_CYCLE_MILLIS * 1000000L)
+         			try  {                                               
+-        				sleep(20L-cycleDuration/1000000L,(int)((20000000L-cycleDuration)%1000000L));
++                        sleep(MEDIA_CYCLE_MILLIS-cycleDuration/1000000L,(int)((MEDIA_CYCLE_MILLIS * 1000000L-cycleDuration)%1000000L));
+         			}
+                 	catch(InterruptedException e)  {                                               
+                 		//lets continue
+                 	}
+         		
+-        		//new cycle starts , updating cycle start time by 4ms
+-                cycleStart = cycleStart + 20000000L;                                              
++                // Advance the logical 20 ms media clock.
++                cycleStart += MEDIA_CYCLE_MILLIS * 1000000L;
+         	}
+         }
+         
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+@@ -44,12 +44,14 @@
+  *
+  */
+ public class RtpTransmitter {
++	private static final java.security.SecureRandom PLAYOUT_RANDOM = new java.security.SecureRandom();
+ 	
+ 	private static final Logger LOGGER = LogManager.getLogger(RtpTransmitter.class);
+ 	
+ 	// Channel properties
+ 	private DatagramChannel channel;
+ 	private final RtpClock rtpClock;
++	private final PriorityQueueScheduler scheduler;
+ 	private final RtpStatistics statistics;
+ 	private boolean dtmfSupported;
+ 	private final RTPOutput rtpOutput;
+@@ -67,12 +69,18 @@
+ 	private RTPFormats formats;
+ 	private RTPFormat currentFormat;
+ 	private long timestamp;
++	private boolean useAudioPlayoutClock;
++	private long firstAudioCycle = -1;
++	private long audioTimestampOffset;
++	private long lastSentAudioCycle = -1;
++	private java.util.function.Consumer<RtpPacket> sentAudioListener;
+ 	private long dtmfTimestamp;
+ 	private long dtmfDuration;
+ 	private int sequenceNumber;
+ 
+ 	public RtpTransmitter(final PriorityQueueScheduler scheduler, final RtpClock clock, final RtpStatistics statistics) {
+ 		this.rtpClock = clock;
++		this.scheduler = scheduler;
+ 		this.statistics = statistics;
+ 		this.dtmfSupported = false;
+ 		this.rtpOutput = new RTPOutput(scheduler, this);
+@@ -85,6 +93,18 @@
+ 		this.secure = false;
+ 	}
+ 	
++	void setSentAudioListener(java.util.function.Consumer<RtpPacket> listener) {
++		this.sentAudioListener = listener;
++	}
++
++	void enableAudioPlayoutClock() {
++		if (!useAudioPlayoutClock) {
++			useAudioPlayoutClock = true;
++			audioTimestampOffset = Integer.toUnsignedLong(PLAYOUT_RANDOM.nextInt());
++			sequenceNumber = PLAYOUT_RANDOM.nextInt(1 << 16);
++		}
++	}
++
+ 	public void setFormatMap(final RTPFormats rtpFormats) {
+ 		this.dtmfSupported = rtpFormats.contains(AVProfile.telephoneEventsID);
+ 		this.formats = rtpFormats;
+@@ -140,6 +160,8 @@
+ 	
+ 	public void clear() {
+ 		this.timestamp = -1;
++		this.firstAudioCycle = -1;
++		this.lastSentAudioCycle = -1;
+ 		this.dtmfTimestamp = -1;
+ 		this.dtmfDuration = -1;
+ 		// Reset format in case connection is reused.
+@@ -247,20 +269,44 @@
+ 			rtpClock.setClockRate(currentFormat.getClockRate());
+ 		}
+ 
+-		long nextTimestamp = rtpClock.convertToRtpTime(frame.getTimestamp() / 1000000L);
+-		if (nextTimestamp == timestamp) {
+-			frame.recycle();
+-			return;
++		long cycle = -1;
++		boolean startsTalkspurt = false;
++		long nextTimestamp;
++		if (useAudioPlayoutClock) {
++			cycle = scheduler.getMediaCycle();
++			if (cycle == lastSentAudioCycle) {
++				frame.recycle();
++				return;
++			}
++			if (firstAudioCycle == -1) {
++				firstAudioCycle = cycle;
++			}
++			// Empty playback cycles still consume time on the RTP sample clock.
++			nextTimestamp = audioTimestampOffset + rtpClock.convertToRtpTime(
++					(cycle - firstAudioCycle) * PriorityQueueScheduler.MEDIA_CYCLE_MILLIS);
++			startsTalkspurt = lastSentAudioCycle == -1 || cycle > lastSentAudioCycle + 1;
++		} else {
++			nextTimestamp = rtpClock.convertToRtpTime(frame.getTimestamp() / 1000000L);
++			if (nextTimestamp == timestamp) {
++				frame.recycle();
++				return;
++			}
+ 		}
+ 
+ 		timestamp = nextTimestamp;
+-		rtpPacket.wrap(false, currentFormat.getID(), this.sequenceNumber++, timestamp, this.statistics.getSsrc(), frame.getData(), frame.getOffset(), frame.getLength());
++		rtpPacket.wrap(startsTalkspurt, currentFormat.getID(), this.sequenceNumber++, timestamp, this.statistics.getSsrc(), frame.getData(), frame.getOffset(), frame.getLength());
+ 
+ 		Runnable transmitCallback = frame.getTransmitCallback();
+ 		frame.recycle();
+ 		try {
+-			if (isConnected() && send(rtpPacket) && transmitCallback != null) {
+-				transmitCallback.run();
++			if (isConnected() && send(rtpPacket)) {
++				lastSentAudioCycle = cycle;
++				if (sentAudioListener != null) {
++					sentAudioListener.accept(rtpPacket);
++				}
++				if (transmitCallback != null) {
++					transmitCallback.run();
++				}
+ 			}
+ 		} catch (PortUnreachableException e) {
+ 			// icmp unreachable received
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+@@ -205,6 +205,15 @@
+         return this.statistics.getRtpPacketsSent();
+     }
+ 
++    /** Use the scheduler clock for one fixed-duration audio frame per output cycle. */
++    public void setSentAudioListener(java.util.function.Consumer<RtpPacket> listener) {
++        this.transmitter.setSentAudioListener(listener);
++    }
++
++    public void enableAudioPlayoutClock() {
++        this.transmitter.enableAudioPlayoutClock();
++    }
++
+     /**
+      * Modifies the map between format and RTP payload number
+      * 
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
+@@ -39,6 +39,14 @@
+ 		super(MEDIA_TYPE, wallClock, channelsManager);
+ 	}
+ 
++	public void setSentAudioListener(java.util.function.Consumer<org.restcomm.media.core.rtp.RtpPacket> listener) {
++		this.rtpChannel.setSentAudioListener(listener);
++	}
++
++	public void enableAudioPlayoutClock() {
++		this.rtpChannel.enableAudioPlayoutClock();
++	}
++
+ 	public AudioComponent getAudioComponent() {
+ 		return this.rtpChannel.getAudioComponent();
+ 	}

@@ -1,0 +1,180 @@
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java
+index b46498d68..8481b919b 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpHandler.java
+@@ -350,15 +350,20 @@ public class RtcpHandler implements PacketHandler {
+ 
+         // Decode the RTCP compound packet
+         RtcpPacket rtcpPacket = new RtcpPacket();
+-        if (this.secure) {
+-            byte[] decoded = this.dtlsHandler.decodeRTCP(packet, offset, dataLength);
+-            if (decoded == null || decoded.length == 0) {
+-                logger.warn("Could not decode incoming SRTCP packet. Packet will be dropped.");
+-                return null;
++        try {
++            if (this.secure) {
++                byte[] decoded = this.dtlsHandler.decodeRTCP(packet, offset, dataLength);
++                if (decoded == null || decoded.length == 0) {
++                    logger.warn("Could not decode incoming SRTCP packet. Packet will be dropped.");
++                    return null;
++                }
++                rtcpPacket.decode(decoded, 0);
++            } else {
++                rtcpPacket.decode(packet, offset);
+             }
+-            rtcpPacket.decode(decoded, 0);
+-        } else {
+-            rtcpPacket.decode(packet, offset);
++        } catch (IllegalArgumentException e) {
++            logger.debug("Discarding invalid RTCP packet: {}", e.getMessage());
++            return null;
+         }
+ 
+         // Trace incoming RTCP report
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdes.java b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdes.java
+index 6852bbd44..1cc179cf3 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdes.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdes.java
+@@ -47,15 +47,34 @@ public class RtcpSdes extends RtcpHeader {
+ 	}
+ 
+ 	protected int decode(byte[] rawData, int offSet) {
+-		int tmp = offSet;
++		int start = offSet;
++		if (start < 0 || rawData.length - start < 4) {
++			throw new IllegalArgumentException("Incomplete RTCP SDES header");
++		}
+ 		offSet = super.decode(rawData, offSet);
++		if (this.length > rawData.length - start) {
++			throw new IllegalArgumentException("RTCP SDES length exceeds the datagram");
++		}
+ 
+-		while ((offSet - tmp) < this.length) {
+-			RtcpSdesChunk rtcpSdesChunk = new RtcpSdesChunk();
+-			offSet = rtcpSdesChunk.decode(rawData, offSet);
+-			this.sdesChunks.add(rtcpSdesChunk);
++		int packetEnd = start + this.length;
++		int payloadEnd = packetEnd;
++		if (this.padding) {
++			int paddingSize = rawData[packetEnd - 1] & 0xFF;
++			if (paddingSize == 0 || paddingSize % 4 != 0 || paddingSize > packetEnd - offSet) {
++				throw new IllegalArgumentException("Invalid RTCP SDES packet padding");
++			}
++			payloadEnd -= paddingSize;
+ 		}
+-		return offSet;
++
++		for (int i = 0; i < this.count; i++) {
++			RtcpSdesChunk chunk = new RtcpSdesChunk();
++			offSet = chunk.decode(rawData, offSet, payloadEnd);
++			this.sdesChunks.add(chunk);
++		}
++		if (offSet != payloadEnd) {
++			throw new IllegalArgumentException("RTCP SDES source count does not match the payload");
++		}
++		return packetEnd;
+ 	}
+ 
+ 	protected int encode(byte[] rawData, int offSet) {
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdesChunk.java b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdesChunk.java
+index da3282870..b11c14dd5 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdesChunk.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdesChunk.java
+@@ -50,6 +50,14 @@ public class RtcpSdesChunk {
+ 	}
+ 
+ 	protected int decode(byte[] rawData, int offSet) {
++		return decode(rawData, offSet, rawData.length);
++	}
++
++	int decode(byte[] rawData, int offSet, int payloadEnd) {
++		int start = offSet;
++		if (payloadEnd - start < 4) {
++			throw new IllegalArgumentException("Incomplete RTCP SDES source identifier");
++		}
+ 
+ 		this.ssrc |= rawData[offSet++] & 0xFF;
+ 		this.ssrc <<= 8;
+@@ -59,17 +67,23 @@ public class RtcpSdesChunk {
+ 		this.ssrc <<= 8;
+ 		this.ssrc |= rawData[offSet++] & 0xFF;
+ 
+-		while (true) {
+-			RtcpSdesItem sdesItem = new RtcpSdesItem();
+-			offSet = sdesItem.decode(rawData, offSet);
+-			addRtcpSdesItem(sdesItem);
+-
+-			if (RtcpSdesItem.RTCP_SDES_END == sdesItem.getType()) {
+-				break;
++		while (offSet < payloadEnd) {
++			RtcpSdesItem item = new RtcpSdesItem();
++			offSet = item.decode(rawData, offSet, payloadEnd);
++			this.rtcpSdesItems.add(item);
++			this.itemCount++;
++
++			if (RtcpSdesItem.RTCP_SDES_END == item.getType()) {
++				// Some FreeSWITCH packets carry nonzero alignment octets after END.
++				// Skip the alignment by position to avoid interpreting them as a source.
++				int aligned = start + ((offSet - start + 3) & ~3);
++				if (aligned > payloadEnd) {
++					throw new IllegalArgumentException("Incomplete RTCP SDES chunk alignment");
++				}
++				return aligned;
+ 			}
+ 		}
+-
+-		return offSet;
++		throw new IllegalArgumentException("Missing RTCP SDES item terminator");
+ 	}
+ 
+ 	public void addRtcpSdesItem(RtcpSdesItem rtcpSdesItem) {
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdesItem.java b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdesItem.java
+index ddadfccc3..65c5da1ee 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdesItem.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpSdesItem.java
+@@ -62,28 +62,27 @@ public class RtcpSdesItem {
+ 	}
+ 
+ 	protected int decode(byte[] rawData, int offSet) {
+-		this.type = rawData[offSet++] & 0xFF;
++		return decode(rawData, offSet, rawData.length);
++	}
+ 
+-		if (type == RtcpSdesItem.RTCP_SDES_END) {
+-			while (offSet < rawData.length) {
+-				if (rawData[offSet] != 0x00) {
+-					break;
+-				}
+-				offSet++;
+-			}
++	int decode(byte[] rawData, int offSet, int payloadEnd) {
++		if (offSet >= payloadEnd) {
++			throw new IllegalArgumentException("Missing RTCP SDES item type");
++		}
++		this.type = rawData[offSet++] & 0xFF;
++		if (this.type == RTCP_SDES_END) {
+ 			return offSet;
+ 		}
++		if (offSet >= payloadEnd) {
++			throw new IllegalArgumentException("Missing RTCP SDES item length");
++		}
+ 
+-		this.length = (short) rawData[offSet++] & 0xFF;
+-
+-		byte[] chunkData = new byte[length];
+-		System.arraycopy(rawData, offSet, chunkData, 0, length);
+-		this.text = new String(chunkData);
+-
+-		offSet += length;
+-
+-		return offSet;
+-
++		this.length = rawData[offSet++] & 0xFF;
++		if (this.length > payloadEnd - offSet) {
++			throw new IllegalArgumentException("RTCP SDES item exceeds the payload");
++		}
++		this.text = new String(rawData, offSet, this.length);
++		return offSet + this.length;
+ 	}
+ 
+ 	protected int encode(byte[] rawData, int offSet) {

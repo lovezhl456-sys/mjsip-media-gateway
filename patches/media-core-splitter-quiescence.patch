@@ -1,0 +1,909 @@
+diff --git a/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java b/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
+index 6f716666a59174f88aa1e29a44e530ec0b4eb206..a23390ddcd4a113e7c75913ce4706f066005d1cc 100644
+--- a/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
++++ b/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
+@@ -23,7 +23,6 @@
+ package org.restcomm.media.core.component.audio;
+ 
+ import java.util.Iterator;
+-import java.util.concurrent.atomic.AtomicBoolean;
+ import java.util.concurrent.atomic.AtomicLong;
+ 
+ import org.restcomm.media.core.concurrent.ConcurrentMap;
+@@ -52,9 +51,14 @@ public class AudioSplitter {
+ 	private final ConcurrentMap<AudioComponent> insideComponents;
+ 	private final ConcurrentMap<AudioComponent> outsideComponents;
+ 
+-	private final InsideMixTask insideMixer;
+-	private final OutsideMixTask outsideMixer;
+-	private final AtomicBoolean started;
++	private final Object lifecycleLock;
++	private final ThreadLocal<Integer> mixerDepth;
++	private InsideMixTask insideMixer;
++	private OutsideMixTask outsideMixer;
++	private boolean started;
++	private boolean stopping;
++	private boolean mixerCompletesStop;
++	private int inFlight;
+ 	private final AtomicLong mixCount;
+ 
+ 	// gain value
+@@ -62,11 +66,14 @@ public class AudioSplitter {
+ 
+ 	public AudioSplitter(PriorityQueueScheduler scheduler) {
+ 		this.scheduler = scheduler;
+-		this.insideMixer = new InsideMixTask();
+-		this.outsideMixer = new OutsideMixTask();
+ 		this.insideComponents = new ConcurrentMap<AudioComponent>();
+ 		this.outsideComponents = new ConcurrentMap<AudioComponent>();
+-		this.started = new AtomicBoolean(false);
++		this.lifecycleLock = new Object();
++		this.mixerDepth = new ThreadLocal<Integer>();
++		this.started = false;
++		this.stopping = false;
++		this.mixerCompletesStop = false;
++		this.inFlight = 0;
+ 		this.mixCount = new AtomicLong(0);
+ 	}
+ 
+@@ -111,32 +118,126 @@ public class AudioSplitter {
+ 	}
+ 
+ 	public void start() {
+-	    synchronized (started) {
+-	        if(!this.started.get()) {
+-	            mixCount.set(0);
+-	            started.set(true);
+-	            scheduler.submit(insideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
+-	            scheduler.submit(outsideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
+-	        }
+-	    }
++		boolean interrupted = false;
++		synchronized (lifecycleLock) {
++			while (stopping) {
++				if (currentMixerDepth() > 0) {
++					return;
++				}
++				try {
++					lifecycleLock.wait();
++				} catch (InterruptedException e) {
++					interrupted = true;
++				}
++			}
++			if (!started) {
++				mixCount.set(0);
++				insideMixer = new InsideMixTask();
++				outsideMixer = new OutsideMixTask();
++				started = true;
++				scheduler.submit(insideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++				scheduler.submit(outsideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++			}
++		}
++		if (interrupted) {
++			Thread.currentThread().interrupt();
++		}
+ 	}
+ 
+ 	public void stop() {
+-	    synchronized (started) {
+-	        if(this.started.get()) {
+-	            started.set(false);
+-	            insideMixer.cancel();
+-	            outsideMixer.cancel();
+-	        }
+-	    }
++		boolean interrupted = false;
++		synchronized (lifecycleLock) {
++			if (stopping) {
++				if (currentMixerDepth() > 0) {
++					return;
++				}
++				while (stopping) {
++					try {
++						lifecycleLock.wait();
++					} catch (InterruptedException e) {
++						interrupted = true;
++					}
++				}
++			} else if (started) {
++				stopping = true;
++				mixerCompletesStop = false;
++				started = false;
++				insideMixer.cancel();
++				outsideMixer.cancel();
++
++				int ownMixers = currentMixerDepth();
++				while (inFlight > ownMixers) {
++					try {
++						lifecycleLock.wait();
++					} catch (InterruptedException e) {
++						interrupted = true;
++					}
++				}
++				if (ownMixers > 0) {
++					mixerCompletesStop = true;
++				} else {
++					finishStopLocked();
++				}
++			}
++		}
++		if (interrupted) {
++			Thread.currentThread().interrupt();
++		}
+ 	}
+ 
+ 	private void resubmitIfStarted(Task task) {
+-	    synchronized (started) {
+-	        if (started.get()) {
+-	            scheduler.submit(task, PriorityQueueScheduler.MIXER_MIX_QUEUE);
+-	        }
+-	    }
++		synchronized (lifecycleLock) {
++			if (isCurrentTask(task)) {
++				scheduler.submit(task, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++			}
++		}
++	}
++
++	private boolean beginMix(Task task) {
++		synchronized (lifecycleLock) {
++			if (!isCurrentTask(task)) {
++				return false;
++			}
++			inFlight++;
++			mixerDepth.set(currentMixerDepth() + 1);
++			return true;
++		}
++	}
++
++	private void endMix() {
++		synchronized (lifecycleLock) {
++			int depth = currentMixerDepth() - 1;
++			if (depth == 0) {
++				mixerDepth.remove();
++			} else {
++				mixerDepth.set(depth);
++			}
++			inFlight--;
++			if (stopping && mixerCompletesStop && inFlight == 0) {
++				finishStopLocked();
++			} else {
++				lifecycleLock.notifyAll();
++			}
++		}
++	}
++
++	private void finishStopLocked() {
++		insideMixer = null;
++		outsideMixer = null;
++		stopping = false;
++		mixerCompletesStop = false;
++		lifecycleLock.notifyAll();
++	}
++
++	private int currentMixerDepth() {
++		Integer depth = mixerDepth.get();
++		return depth == null ? 0 : depth;
++	}
++
++	private boolean isCurrentTask(Task task) {
++		synchronized (lifecycleLock) {
++			return started && (task == insideMixer || task == outsideMixer);
++		}
+ 	}
+ 
+ 	private class InsideMixTask extends Task {
+@@ -154,9 +255,10 @@ public class AudioSplitter {
+ 
+ 		@Override
+ 		public long perform() {
+-			if (!started.get()) {
++			if (!beginMix(this)) {
+ 				return -1;
+ 			}
++			try {
+ 			// summarize all
+ 			boolean first = true;
+ 
+@@ -213,6 +315,9 @@ public class AudioSplitter {
+ 			// get data for each component
+ 			final Iterator<AudioComponent> outsideSIterator = outsideComponents.valuesIterator();
+ 			while (outsideSIterator.hasNext()) {
++				if (!isCurrentTask(this)) {
++					return -1;
++				}
+ 				AudioComponent component = outsideSIterator.next();
+ 				component.offer(total);
+ 			}
+@@ -220,6 +325,9 @@ public class AudioSplitter {
+ 			resubmitIfStarted(this);
+ 			mixCount.incrementAndGet();
+ 			return 0;
++			} finally {
++				endMix();
++			}
+ 		}
+ 	}
+ 
+@@ -238,9 +346,10 @@ public class AudioSplitter {
+ 
+ 		@Override
+ 		public long perform() {
+-			if (!started.get()) {
++			if (!beginMix(this)) {
+ 				return -1;
+ 			}
++			try {
+ 			// summarize all
+ 			boolean first = true;
+ 
+@@ -294,6 +403,9 @@ public class AudioSplitter {
+ 			// get data for each component
+ 			final Iterator<AudioComponent> insideSIterator = insideComponents.valuesIterator();
+ 			while (insideSIterator.hasNext()) {
++				if (!isCurrentTask(this)) {
++					return -1;
++				}
+ 				AudioComponent component = insideSIterator.next();
+ 				component.offer(total);
+ 			}
+@@ -301,6 +413,9 @@ public class AudioSplitter {
+ 			resubmitIfStarted(this);
+ 			mixCount.incrementAndGet();
+ 			return 0;
++			} finally {
++				endMix();
++			}
+ 		}
+ 	}
+ }
+diff --git a/component/src/main/java/org/restcomm/media/core/component/oob/OOBSplitter.java b/component/src/main/java/org/restcomm/media/core/component/oob/OOBSplitter.java
+index eae178022f4be7a27e66d1ccdcf4f998a6968098..002f6f5e1d199db8575946d955ace7c117bc2f2c 100644
+--- a/component/src/main/java/org/restcomm/media/core/component/oob/OOBSplitter.java
++++ b/component/src/main/java/org/restcomm/media/core/component/oob/OOBSplitter.java
+@@ -23,7 +23,6 @@
+ package org.restcomm.media.core.component.oob;
+ 
+ import java.util.Iterator;
+-import java.util.concurrent.atomic.AtomicBoolean;
+ 
+ import org.restcomm.media.core.concurrent.ConcurrentMap;
+ import org.restcomm.media.core.scheduler.PriorityQueueScheduler;
+@@ -46,9 +45,14 @@ public class OOBSplitter {
+ 	private final ConcurrentMap<OOBComponent> outsideComponents;
+ 
+ 	// Mixing Tasks
+-	private final InsideMixTask insideMixer;
+-	private final OutsideMixTask outsideMixer;
+-	private final AtomicBoolean started;
++	private final Object lifecycleLock;
++	private final ThreadLocal<Integer> mixerDepth;
++	private InsideMixTask insideMixer;
++	private OutsideMixTask outsideMixer;
++	private boolean started;
++	private boolean stopping;
++	private boolean mixerCompletesStop;
++	private int inFlight;
+ 
+ 	protected long mixCount = 0;
+ 
+@@ -56,9 +60,12 @@ public class OOBSplitter {
+ 		this.scheduler = scheduler;
+ 		this.insideComponents = new ConcurrentMap<OOBComponent>();
+ 		this.outsideComponents = new ConcurrentMap<OOBComponent>();
+-		this.insideMixer = new InsideMixTask();
+-		this.outsideMixer = new OutsideMixTask();
+-		this.started = new AtomicBoolean(false);
++		this.lifecycleLock = new Object();
++		this.mixerDepth = new ThreadLocal<Integer>();
++		this.started = false;
++		this.stopping = false;
++		this.mixerCompletesStop = false;
++		this.inFlight = 0;
+ 	}
+ 
+ 	public void addInsideComponent(OOBComponent component) {
+@@ -88,32 +95,128 @@ public class OOBSplitter {
+ 	}
+ 
+ 	public void start() {
+-		synchronized (started) {
+-			if (!started.get()) {
++		boolean interrupted = false;
++		synchronized (lifecycleLock) {
++			while (stopping) {
++				if (currentMixerDepth() > 0) {
++					return;
++				}
++				try {
++					lifecycleLock.wait();
++				} catch (InterruptedException e) {
++					interrupted = true;
++				}
++			}
++			if (!started) {
+ 				mixCount = 0;
+-				started.set(true);
++				insideMixer = new InsideMixTask();
++				outsideMixer = new OutsideMixTask();
++				started = true;
+ 				scheduler.submit(insideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
+ 				scheduler.submit(outsideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
+ 			}
+ 		}
++		if (interrupted) {
++			Thread.currentThread().interrupt();
++		}
+ 	}
+ 
+ 	public void stop() {
+-		synchronized (started) {
+-			started.set(false);
+-			insideMixer.cancel();
+-			outsideMixer.cancel();
++		boolean interrupted = false;
++		synchronized (lifecycleLock) {
++			if (stopping) {
++				if (currentMixerDepth() > 0) {
++					return;
++				}
++				while (stopping) {
++					try {
++						lifecycleLock.wait();
++					} catch (InterruptedException e) {
++						interrupted = true;
++					}
++				}
++			} else if (started) {
++				stopping = true;
++				mixerCompletesStop = false;
++				started = false;
++				insideMixer.cancel();
++				outsideMixer.cancel();
++
++				int ownMixers = currentMixerDepth();
++				while (inFlight > ownMixers) {
++					try {
++						lifecycleLock.wait();
++					} catch (InterruptedException e) {
++						interrupted = true;
++					}
++				}
++				if (ownMixers > 0) {
++					mixerCompletesStop = true;
++				} else {
++					finishStopLocked();
++				}
++			}
++		}
++		if (interrupted) {
++			Thread.currentThread().interrupt();
+ 		}
+ 	}
+ 
+ 	private void resubmitIfStarted(Task task) {
+-		synchronized (started) {
+-			if (started.get()) {
++		synchronized (lifecycleLock) {
++			if (isCurrentTask(task)) {
+ 				scheduler.submit(task, PriorityQueueScheduler.MIXER_MIX_QUEUE);
+ 			}
+ 		}
+ 	}
+ 
++	private boolean beginMix(Task task) {
++		synchronized (lifecycleLock) {
++			if (!isCurrentTask(task)) {
++				return false;
++			}
++			inFlight++;
++			mixerDepth.set(currentMixerDepth() + 1);
++			return true;
++		}
++	}
++
++	private void endMix() {
++		synchronized (lifecycleLock) {
++			int depth = currentMixerDepth() - 1;
++			if (depth == 0) {
++				mixerDepth.remove();
++			} else {
++				mixerDepth.set(depth);
++			}
++			inFlight--;
++			if (stopping && mixerCompletesStop && inFlight == 0) {
++				finishStopLocked();
++			} else {
++				lifecycleLock.notifyAll();
++			}
++		}
++	}
++
++	private void finishStopLocked() {
++		insideMixer = null;
++		outsideMixer = null;
++		stopping = false;
++		mixerCompletesStop = false;
++		lifecycleLock.notifyAll();
++	}
++
++	private int currentMixerDepth() {
++		Integer depth = mixerDepth.get();
++		return depth == null ? 0 : depth;
++	}
++
++	private boolean isCurrentTask(Task task) {
++		synchronized (lifecycleLock) {
++			return started && (task == insideMixer || task == outsideMixer);
++		}
++	}
++
+ 	private class InsideMixTask extends Task {
+ 
+ 	    public InsideMixTask() {
+@@ -127,9 +230,10 @@ public class OOBSplitter {
+ 
+ 		@Override
+ 		public long perform() {
+-			if (!started.get()) {
++			if (!beginMix(this)) {
+ 				return -1;
+ 			}
++			try {
+ 		    Frame current = null;
+ 
+ 		    // summarize all
+@@ -152,6 +256,10 @@ public class OOBSplitter {
+ 			// get data for each component
+ 			final Iterator<OOBComponent> outsideSIterator = outsideComponents.valuesIterator();
+ 			while (outsideSIterator.hasNext()) {
++				if (!isCurrentTask(this)) {
++					current.recycle();
++					return -1;
++				}
+ 				OOBComponent component = outsideSIterator.next();
+ 				if (!outsideSIterator.hasNext()) {
+ 					component.offer(current);
+@@ -163,6 +271,9 @@ public class OOBSplitter {
+ 			resubmitIfStarted(this);
+ 			mixCount++;
+ 			return 0;
++			} finally {
++				endMix();
++			}
+ 		}
+ 	}
+ 
+@@ -179,9 +290,10 @@ public class OOBSplitter {
+ 
+ 		@Override
+ 		public long perform() {
+-			if (!started.get()) {
++			if (!beginMix(this)) {
+ 				return -1;
+ 			}
++			try {
+ 		    Frame current = null;
+ 		    
+ 			// summarize all
+@@ -204,6 +316,10 @@ public class OOBSplitter {
+ 			// get data for each component
+ 			final Iterator<OOBComponent> insideSIterator = insideComponents.valuesIterator();
+ 			while (insideSIterator.hasNext()) {
++				if (!isCurrentTask(this)) {
++					current.recycle();
++					return -1;
++				}
+ 				OOBComponent component = insideSIterator.next();
+ 				if (!insideSIterator.hasNext()) {
+ 					component.offer(current);
+@@ -215,6 +331,9 @@ public class OOBSplitter {
+ 			resubmitIfStarted(this);
+ 			mixCount++;
+ 			return 0;
++			} finally {
++				endMix();
++			}
+ 		}
+ 	}
+ }
+diff --git a/component/src/test/java/org/restcomm/media/core/component/audio/AudioSplitterQuiescenceTest.java b/component/src/test/java/org/restcomm/media/core/component/audio/AudioSplitterQuiescenceTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..c3e066a56955524c7719571659601c0f4d0f085d
+--- /dev/null
++++ b/component/src/test/java/org/restcomm/media/core/component/audio/AudioSplitterQuiescenceTest.java
+@@ -0,0 +1,192 @@
++/*
++ * JBoss, Home of Professional Open Source
++ * Copyright 2011, Red Hat, Inc. and individual contributors
++ * by the @authors tag. See the copyright.txt in the distribution for a
++ * full listing of individual contributors.
++ *
++ * This is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU Lesser General Public License as
++ * published by the Free Software Foundation; either version 2.1 of
++ * the License, or (at your option) any later version.
++ */
++
++package org.restcomm.media.core.component.audio;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicInteger;
++
++import org.junit.Test;
++import org.restcomm.media.core.scheduler.PriorityQueueScheduler;
++import org.restcomm.media.core.scheduler.Task;
++
++public class AudioSplitterQuiescenceTest {
++
++    @Test
++    public void stopWaitsForActiveMixerAndPreventsOffer() throws Exception {
++        CapturingScheduler scheduler = new CapturingScheduler();
++        final AudioSplitter splitter = new AudioSplitter(scheduler);
++        final CountDownLatch entered = new CountDownLatch(1);
++        final CountDownLatch release = new CountDownLatch(1);
++        final AtomicInteger offers = new AtomicInteger();
++
++        splitter.addInsideComponent(new AudioComponent(1) {
++            @Override
++            public void perform() {
++                entered.countDown();
++                await(release);
++            }
++
++            @Override
++            public int[] getData() {
++                return new int[splitter.getPacketSize() / 2];
++            }
++        });
++        splitter.addOutsideComponent(new AudioComponent(2) {
++            @Override
++            public void offer(int[] data) {
++                offers.incrementAndGet();
++            }
++        });
++
++        splitter.start();
++        final Task insideMixer = scheduler.get(0);
++        Thread mixerThread = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                insideMixer.run();
++            }
++        }, "audio-mixer-test");
++        mixerThread.start();
++        assertTrue(entered.await(1, TimeUnit.SECONDS));
++
++        Thread stopThread = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                splitter.stop();
++            }
++        }, "audio-stop-test");
++        stopThread.start();
++        try {
++            assertTrue(awaitWaiting(stopThread));
++        } finally {
++            release.countDown();
++        }
++        stopThread.join(1000);
++        mixerThread.join(1000);
++        assertFalse(stopThread.isAlive());
++        assertFalse(mixerThread.isAlive());
++        assertEquals(0, offers.get());
++    }
++
++    @Test
++    public void reentrantStopDefersRestartUntilMixerExits() throws Exception {
++        CapturingScheduler scheduler = new CapturingScheduler();
++        final AudioSplitter splitter = new AudioSplitter(scheduler);
++        final AtomicInteger offers = new AtomicInteger();
++        final CountDownLatch stopReturned = new CountDownLatch(1);
++        final CountDownLatch releaseMixer = new CountDownLatch(1);
++
++        splitter.addInsideComponent(new AudioComponent(1) {
++            @Override
++            public void perform() {
++                splitter.stop();
++                stopReturned.countDown();
++                await(releaseMixer);
++            }
++
++            @Override
++            public int[] getData() {
++                return new int[splitter.getPacketSize() / 2];
++            }
++        });
++        splitter.addOutsideComponent(new AudioComponent(2) {
++            @Override
++            public void offer(int[] data) {
++                offers.incrementAndGet();
++            }
++        });
++
++        splitter.start();
++        final Task insideMixer = scheduler.get(0);
++        Thread mixerThread = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                insideMixer.run();
++            }
++        }, "audio-reentrant-stop-test");
++        mixerThread.start();
++        assertTrue(stopReturned.await(1, TimeUnit.SECONDS));
++
++        Thread startThread = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                splitter.start();
++            }
++        }, "audio-restart-test");
++        startThread.start();
++        try {
++            assertTrue(awaitWaiting(startThread));
++            assertEquals(2, scheduler.size());
++        } finally {
++            releaseMixer.countDown();
++        }
++        mixerThread.join(1000);
++        startThread.join(1000);
++
++        assertFalse(mixerThread.isAlive());
++        assertFalse(startThread.isAlive());
++        assertEquals(4, scheduler.size());
++        assertEquals(0, offers.get());
++    }
++
++    private static void await(CountDownLatch latch) {
++        boolean interrupted = false;
++        while (true) {
++            try {
++                latch.await();
++                break;
++            } catch (InterruptedException e) {
++                interrupted = true;
++            }
++        }
++        if (interrupted) {
++            Thread.currentThread().interrupt();
++        }
++    }
++
++    private static boolean awaitWaiting(Thread thread) throws InterruptedException {
++        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
++        while (System.nanoTime() < deadline) {
++            if (thread.getState() == Thread.State.WAITING) {
++                return true;
++            }
++            Thread.sleep(1);
++        }
++        return false;
++    }
++
++    private static class CapturingScheduler extends PriorityQueueScheduler {
++        private final List<Task> tasks = Collections.synchronizedList(new ArrayList<Task>());
++
++        @Override
++        public void submit(Task task, Integer queue) {
++            tasks.add(task);
++        }
++
++        private Task get(int index) {
++            return tasks.get(index);
++        }
++
++        private int size() {
++            return tasks.size();
++        }
++    }
++}
+diff --git a/component/src/test/java/org/restcomm/media/core/component/oob/OOBSplitterQuiescenceTest.java b/component/src/test/java/org/restcomm/media/core/component/oob/OOBSplitterQuiescenceTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..76238fc9f991937d279466708103f5b4a6e5bf3a
+--- /dev/null
++++ b/component/src/test/java/org/restcomm/media/core/component/oob/OOBSplitterQuiescenceTest.java
+@@ -0,0 +1,196 @@
++/*
++ * JBoss, Home of Professional Open Source
++ * Copyright 2011, Red Hat, Inc. and individual contributors
++ * by the @authors tag. See the copyright.txt in the distribution for a
++ * full listing of individual contributors.
++ *
++ * This is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU Lesser General Public License as
++ * published by the Free Software Foundation; either version 2.1 of
++ * the License, or (at your option) any later version.
++ */
++
++package org.restcomm.media.core.component.oob;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.atomic.AtomicInteger;
++
++import org.junit.Test;
++import org.restcomm.media.core.scheduler.PriorityQueueScheduler;
++import org.restcomm.media.core.scheduler.Task;
++import org.restcomm.media.core.spi.memory.Frame;
++import org.restcomm.media.core.spi.memory.Memory;
++
++public class OOBSplitterQuiescenceTest {
++
++    @Test
++    public void stopWaitsForActiveMixerAndPreventsOffer() throws Exception {
++        CapturingScheduler scheduler = new CapturingScheduler();
++        final OOBSplitter splitter = new OOBSplitter(scheduler);
++        final CountDownLatch entered = new CountDownLatch(1);
++        final CountDownLatch release = new CountDownLatch(1);
++        final AtomicInteger offers = new AtomicInteger();
++
++        splitter.addInsideComponent(new OOBComponent(1) {
++            @Override
++            public void perform() {
++                entered.countDown();
++                await(release);
++            }
++
++            @Override
++            public Frame getData() {
++                return Memory.allocate(4);
++            }
++        });
++        splitter.addOutsideComponent(new OOBComponent(2) {
++            @Override
++            public void offer(Frame frame) {
++                offers.incrementAndGet();
++                frame.recycle();
++            }
++        });
++
++        splitter.start();
++        final Task insideMixer = scheduler.get(0);
++        Thread mixerThread = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                insideMixer.run();
++            }
++        }, "oob-mixer-test");
++        mixerThread.start();
++        assertTrue(entered.await(1, TimeUnit.SECONDS));
++
++        Thread stopThread = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                splitter.stop();
++            }
++        }, "oob-stop-test");
++        stopThread.start();
++        try {
++            assertTrue(awaitWaiting(stopThread));
++        } finally {
++            release.countDown();
++        }
++        stopThread.join(1000);
++        mixerThread.join(1000);
++        assertFalse(stopThread.isAlive());
++        assertFalse(mixerThread.isAlive());
++        assertEquals(0, offers.get());
++    }
++
++    @Test
++    public void reentrantStopDefersRestartUntilMixerExits() throws Exception {
++        CapturingScheduler scheduler = new CapturingScheduler();
++        final OOBSplitter splitter = new OOBSplitter(scheduler);
++        final AtomicInteger offers = new AtomicInteger();
++        final CountDownLatch stopReturned = new CountDownLatch(1);
++        final CountDownLatch releaseMixer = new CountDownLatch(1);
++
++        splitter.addInsideComponent(new OOBComponent(1) {
++            @Override
++            public void perform() {
++                splitter.stop();
++                stopReturned.countDown();
++                await(releaseMixer);
++            }
++
++            @Override
++            public Frame getData() {
++                return Memory.allocate(4);
++            }
++        });
++        splitter.addOutsideComponent(new OOBComponent(2) {
++            @Override
++            public void offer(Frame frame) {
++                offers.incrementAndGet();
++                frame.recycle();
++            }
++        });
++
++        splitter.start();
++        final Task insideMixer = scheduler.get(0);
++        Thread mixerThread = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                insideMixer.run();
++            }
++        }, "oob-reentrant-stop-test");
++        mixerThread.start();
++        assertTrue(stopReturned.await(1, TimeUnit.SECONDS));
++
++        Thread startThread = new Thread(new Runnable() {
++            @Override
++            public void run() {
++                splitter.start();
++            }
++        }, "oob-restart-test");
++        startThread.start();
++        try {
++            assertTrue(awaitWaiting(startThread));
++            assertEquals(2, scheduler.size());
++        } finally {
++            releaseMixer.countDown();
++        }
++        mixerThread.join(1000);
++        startThread.join(1000);
++
++        assertFalse(mixerThread.isAlive());
++        assertFalse(startThread.isAlive());
++        assertEquals(4, scheduler.size());
++        assertEquals(0, offers.get());
++    }
++
++    private static void await(CountDownLatch latch) {
++        boolean interrupted = false;
++        while (true) {
++            try {
++                latch.await();
++                break;
++            } catch (InterruptedException e) {
++                interrupted = true;
++            }
++        }
++        if (interrupted) {
++            Thread.currentThread().interrupt();
++        }
++    }
++
++    private static boolean awaitWaiting(Thread thread) throws InterruptedException {
++        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
++        while (System.nanoTime() < deadline) {
++            if (thread.getState() == Thread.State.WAITING) {
++                return true;
++            }
++            Thread.sleep(1);
++        }
++        return false;
++    }
++
++    private static class CapturingScheduler extends PriorityQueueScheduler {
++        private final List<Task> tasks = Collections.synchronizedList(new ArrayList<Task>());
++
++        @Override
++        public void submit(Task task, Integer queue) {
++            tasks.add(task);
++        }
++
++        private Task get(int index) {
++            return tasks.get(index);
++        }
++
++        private int size() {
++            return tasks.size();
++        }
++    }
++}

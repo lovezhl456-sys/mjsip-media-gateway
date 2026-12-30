@@ -1,0 +1,279 @@
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
+index 7a35c927d..3f4115801 100644
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
+@@ -24,6 +24,7 @@ package org.restcomm.media.core.network.deprecated;
+ 
+ import java.io.IOException;
+ import java.net.InetSocketAddress;
++import java.nio.channels.ClosedSelectorException;
+ import java.nio.channels.DatagramChannel;
+ import java.nio.channels.SelectionKey;
+ import java.nio.channels.Selector;
+@@ -85,7 +86,27 @@ public class UdpManager {
+     private final List<Selector> selectors;
+     private List<PollTask> pollTasks;
+     private List<Future<?>> pollTaskFutures;
+-    private AtomicInteger currSelectorIndex;
++    public enum ChannelRole { RTP, RTCP }
++
++    public interface PollObserver {
++        default void polled(int selector, long elapsedNanos) {}
++        default void failed(int selector) {}
++    }
++
++    private static final class MediaRegistration {
++        final Channel channel;
++        final ChannelRole role;
++
++        MediaRegistration(Channel channel, ChannelRole role) {
++            this.channel = channel;
++            this.role = role;
++        }
++    }
++
++    private final AtomicInteger currSelectorIndex = new AtomicInteger();
++    private final AtomicInteger rtpSelectorIndex = new AtomicInteger();
++    private final AtomicInteger rtcpSelectorIndex = new AtomicInteger();
++    private volatile PollObserver pollObserver = new PollObserver() {};
+ 
+     public UdpManager(Scheduler scheduler, PortManager portManager, PortManager localPortManager) {
+         // Core elements
+@@ -109,7 +130,37 @@ public class UdpManager {
+         this.selectors = new ArrayList<Selector>(ServiceScheduler.POOL_SIZE);
+         this.pollTasks = new ArrayList<PollTask>(ServiceScheduler.POOL_SIZE);
+         this.pollTaskFutures = new ArrayList<Future<?>>(ServiceScheduler.POOL_SIZE);
+-        this.currSelectorIndex = new AtomicInteger(0);
++    }
++
++    public void setPollObserver(PollObserver observer) {
++        this.pollObserver = java.util.Objects.requireNonNull(observer);
++    }
++
++    public int registeredChannels(int index, ChannelRole role) {
++        synchronized (LOCK) {
++            if (index >= selectors.size()) {
++                return 0;
++            }
++            Selector selector = selectors.get(index);
++            int count = 0;
++            for (SelectionKey key : selector.keys()) {
++                Object attachment = key.attachment();
++                if (key.isValid() && attachment instanceof MediaRegistration
++                        && ((MediaRegistration) attachment).role == role) {
++                    count++;
++                }
++            }
++            return count;
++        }
++    }
++
++    private Selector nextSelector(AtomicInteger index) throws IOException {
++        synchronized (LOCK) {
++            if (selectors.isEmpty()) {
++                throw new IOException("UDP selectors are unavailable");
++            }
++            return selectors.get(Math.floorMod(index.getAndIncrement(), selectors.size()));
++        }
+     }
+ 
+     public Scheduler getScheduler() {
+@@ -255,7 +306,7 @@ public class UdpManager {
+         synchronized (LOCK) {
+             if (!this.selectors.contains(selector)) {
+                 this.selectors.add(selector);
+-                PollTask pollTask = new PollTask(selector);
++                PollTask pollTask = new PollTask(selector, selectors.size() - 1);
+                 this.pollTasks.add(pollTask);
+                 ScheduledFuture<?> future = this.scheduler.scheduleWithFixedDelay(pollTask, 0L, 2L, TimeUnit.MILLISECONDS);
+                 this.pollTaskFutures.add(future);
+@@ -295,32 +346,46 @@ public class UdpManager {
+     public DatagramChannel open(ProtocolHandler handler) throws IOException {
+         DatagramChannel channel = DatagramChannel.open();
+         channel.configureBlocking(false);
+-        int index = currSelectorIndex.getAndIncrement();
+-        SelectionKey key = channel.register(selectors.get(index % selectors.size()), SelectionKey.OP_READ);
++        SelectionKey key = channel.register(nextSelector(currSelectorIndex), SelectionKey.OP_READ);
+         key.attach(handler);
+         handler.setKey(key);
+         return channel;
+     }
+ 
+     public SelectionKey open(Channel channel) throws IOException {
++        return openChannel(channel, null);
++    }
++
++    public SelectionKey open(Channel channel, ChannelRole role) throws IOException {
++        return openChannel(channel, java.util.Objects.requireNonNull(role));
++    }
++
++    private SelectionKey openChannel(Channel channel, ChannelRole role) throws IOException {
++        AtomicInteger index = role == null ? currSelectorIndex
++                : role == ChannelRole.RTP ? rtpSelectorIndex : rtcpSelectorIndex;
+         DatagramChannel dataChannel = DatagramChannel.open();
+-        dataChannel.configureBlocking(false);
+-        int index = currSelectorIndex.getAndIncrement();
+-        SelectionKey key = dataChannel.register(selectors.get(index % selectors.size()), SelectionKey.OP_READ);
+-        key.attach(channel);
+-        return key;
++        try {
++            dataChannel.configureBlocking(false);
++            Object attachment = role == null ? channel : new MediaRegistration(channel, role);
++            return dataChannel.register(nextSelector(index), SelectionKey.OP_READ, attachment);
++        } catch (IOException | RuntimeException error) {
++            try {
++                dataChannel.close();
++            } catch (IOException closeError) {
++                error.addSuppressed(closeError);
++            }
++            throw error;
++        }
+     }
+-    
++
+     public void register(NetworkChannel channel) throws IOException {
+-        int index = this.currSelectorIndex.getAndIncrement();
+-        channel.register(this.selectors.get(index % this.selectors.size()), SelectionKey.OP_READ);
++        channel.register(nextSelector(currSelectorIndex), SelectionKey.OP_READ);
+     }
+ 
+     @Deprecated
+     public SelectionKey open(DatagramChannel dataChannel, Channel channel) throws IOException {
+         // Get a selector
+-        int index = currSelectorIndex.getAndIncrement();
+-        Selector selector = selectors.get(index % selectors.size());
++        Selector selector = nextSelector(currSelectorIndex);
+         // Register the channel under the chosen selector
+         SelectionKey key = dataChannel.register(selector, SelectionKey.OP_READ);
+         // Attach the multiplexer to the key
+@@ -331,8 +396,7 @@ public class UdpManager {
+     @Deprecated
+     public void open(DatagramChannel channel, ProtocolHandler handler) throws IOException {
+         // Get a selector
+-        int index = currSelectorIndex.getAndIncrement();
+-        Selector selector = selectors.get(index % selectors.size());
++        Selector selector = nextSelector(currSelectorIndex);
+         // Register the channel under the chosen selector
+         SelectionKey key = channel.register(selector, SelectionKey.OP_READ);
+         // Attach the protocol handler to the key
+@@ -415,7 +479,7 @@ public class UdpManager {
+     private void generateTasks() throws IOException {
+         for (int i = 0; i < ServiceScheduler.POOL_SIZE; i++) {
+             this.selectors.add(SelectorProvider.provider().openSelector());
+-            PollTask pollTask = new PollTask(this.selectors.get(i));
++            PollTask pollTask = new PollTask(this.selectors.get(i), i);
+             this.pollTasks.add(pollTask);
+             ScheduledFuture<?> future = this.scheduler.scheduleWithFixedDelay(pollTask, 0L, 2L, TimeUnit.MILLISECONDS);
+             this.pollTaskFutures.add(future);
+@@ -445,6 +509,9 @@ public class UdpManager {
+     private void cleanResources() {
+         this.pollTasks.clear();
+         this.selectors.clear();
++        this.currSelectorIndex.set(0);
++        this.rtpSelectorIndex.set(0);
++        this.rtcpSelectorIndex.set(0);
+     }
+ 
+     /**
+@@ -458,10 +525,9 @@ public class UdpManager {
+                 try {
+                     generateTasks();
+                     logger.info("Initialized UDP interface[" + inet + "]: bind address=" + bindAddress);
+-                } catch (IOException e) {
+-                    logger.error("An error occurred while initializing the polling tasks", e);
++                } catch (IOException | RuntimeException e) {
+                     stop();
+-                    throw new IllegalStateException("Could not initialize UDP manager", e);
++                    throw new IllegalStateException("Could not initialize UDP polling", e);
+                 }
+             }
+         }
+@@ -490,12 +556,32 @@ public class UdpManager {
+ 
+         private final Selector localSelector;
+ 
+-        public PollTask(Selector selector) {
++        private final int index;
++
++        public PollTask(Selector selector, int index) {
+             this.localSelector = selector;
++            this.index = index;
+         }
+ 
+         @Override
+         public void run() {
++            if (!active) {
++                return;
++            }
++            long began = System.nanoTime();
++            try {
++                poll();
++            } catch (ClosedSelectorException error) {
++                if (active) {
++                    pollObserver.failed(index);
++                    logger.error("UDP selector closed unexpectedly", error);
++                }
++            } finally {
++                pollObserver.polled(index, System.nanoTime() - began);
++            }
++        }
++
++        private void poll() {
+             if (active) {
+                 try {
+                     // Select channels enabled for reading operation (without blocking!)
+@@ -504,7 +590,9 @@ public class UdpManager {
+                         return;
+                     }
+                 } catch (IOException e) {
+-                    logger.error("Could not select channels from Selector!");
++                    pollObserver.failed(index);
++                    logger.error("Could not select channels from Selector!", e);
++                    return;
+                 }
+ 
+                 // Iterate over selected channels
+@@ -517,6 +605,9 @@ public class UdpManager {
+                     DatagramChannel udpChannel = (DatagramChannel) key.channel();
+                     Object attachment = key.attachment();
+ 
++                    if (attachment instanceof MediaRegistration) {
++                        attachment = ((MediaRegistration) attachment).channel;
++                    }
+                     if (attachment == null) {
+                         continue;
+                     }
+@@ -566,6 +657,7 @@ public class UdpManager {
+                             }
+                         }
+                     } catch (Exception e) {
++                        pollObserver.failed(index);
+                         logger.error("An unexpected problem occurred while reading from channel.", e);
+                     }
+                 }
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpChannel.java
+index 2d5664aee..c91582d41 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtcp/RtcpChannel.java
+@@ -173,7 +173,7 @@ public class RtcpChannel extends MultiplexedChannel implements DtlsListener, Ice
+ 	public void bind(boolean isLocal, int port) throws IOException {
+ 		try {
+ 			// Open this channel with UDP Manager on first available address
+-			this.selectionKey = udpManager.open(this);
++			this.selectionKey = udpManager.open(this, UdpManager.ChannelRole.RTCP);
+ 			this.dataChannel = (DatagramChannel) this.selectionKey.channel();
+ 		} catch (IOException e) {
+ 			throw new SocketException(e.getMessage());
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+index 8ae689071..28a80ec0d 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+@@ -326,7 +326,7 @@ public class RtpChannel extends MultiplexedChannel implements DtlsListener, IceE
+ 
+     public void bind(boolean isLocal, boolean rtcpMux) throws IOException {
+         // Open this channel with UDP Manager on first available address
+-        this.selectionKey = udpManager.open(this);
++        this.selectionKey = udpManager.open(this, UdpManager.ChannelRole.RTP);
+         this.dataChannel = (DatagramChannel) this.selectionKey.channel();
+ 
+         // bind data channel

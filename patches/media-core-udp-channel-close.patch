@@ -1,0 +1,25 @@
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
+@@ -284,11 +284,5 @@
+ 	public void close() {
+ 		if (isOpen()) {
+-			if (isConnected()) {
+-				try {
+-					dataChannel.disconnect();
+-				} catch (IOException e) {
+-					logger.warn(e.getMessage(), e);
+-				}
+-			}
++			// Disconnect can recreate the native socket; close it directly.
+ 			try {
+ 				/*
+@@ -299,5 +293,7 @@
+ 				 * https://telestax.atlassian.net/browse/MEDIA-53
+ 				 */
+-				this.selectionKey.cancel();
++				if (this.selectionKey != null) {
++					this.selectionKey.cancel();
++				}
+ 				this.dataChannel.socket().close();
+ 				this.dataChannel.close();

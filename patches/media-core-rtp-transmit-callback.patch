@@ -1,0 +1,225 @@
+diff --git a/component/src/main/java/org/restcomm/media/core/component/audio/AudioComponent.java b/component/src/main/java/org/restcomm/media/core/component/audio/AudioComponent.java
+index 5a36d7d1d..fe414f5b1 100644
+--- a/component/src/main/java/org/restcomm/media/core/component/audio/AudioComponent.java
++++ b/component/src/main/java/org/restcomm/media/core/component/audio/AudioComponent.java
+@@ -55,6 +55,7 @@ public class AudioComponent {
+ 	// Mixing State
+ 	private final int[] data;
+ 	final AtomicBoolean first;
++	private Runnable transmitCallback;
+ 
+ 	/**
+ 	 * Creates new instance with default name.
+@@ -99,6 +100,7 @@ public class AudioComponent {
+ 
+     public void perform() {
+         this.first.set(true);
++        this.transmitCallback = null;
+ 
+         final Iterator<AudioInput> activeInputs = this.inputs.valuesIterator();
+         while (activeInputs.hasNext()) {
+@@ -115,7 +117,10 @@ public class AudioComponent {
+                     }
+ 
+                     if (first.get()) {
++                        this.transmitCallback = inputFrame.getTransmitCallback();
+                         this.first.set(false);
++                    } else {
++                        this.transmitCallback = null;
+                     }
+                 } finally {
+                     inputFrame.recycle();
+@@ -136,7 +141,15 @@ public class AudioComponent {
+ 		return data;
+ 	}
+ 
++	Runnable getTransmitCallback() {
++		return transmitCallback;
++	}
++
+ 	public void offer(int[] data) {
++		offer(data, null);
++	}
++
++	void offer(int[] data, Runnable callback) {
+ 		if (!this.shouldWrite.get()) {
+ 			return;
+ 		}
+@@ -154,6 +167,7 @@ public class AudioComponent {
+ 		outputFrame.setLength(PACKET_SIZE);
+ 		outputFrame.setDuration(PERIOD);
+ 		outputFrame.setFormat(FORMAT);
++		outputFrame.setTransmitCallback(callback);
+ 
+ 		final Iterator<AudioOutput> activeOutputs = outputs.valuesIterator();
+ 		while (activeOutputs.hasNext()) {
+diff --git a/component/src/main/java/org/restcomm/media/core/component/audio/AudioInput.java b/component/src/main/java/org/restcomm/media/core/component/audio/AudioInput.java
+index 938ff62dd..beddba2f2 100644
+--- a/component/src/main/java/org/restcomm/media/core/component/audio/AudioInput.java
++++ b/component/src/main/java/org/restcomm/media/core/component/audio/AudioInput.java
+@@ -85,6 +85,11 @@ public class AudioInput extends AbstractSink {
+     			activeFrame=Memory.allocate(packetSize);
+     			activeFrame.setOffset(0);
+     			activeFrame.setLength(packetSize);
++                // A send callback only identifies an aligned frame, not an aggregate of inputs.
++                if (count == 0 && oldData.length == packetSize
++                        && frame.getOffset() == 0 && frame.getLength() == packetSize) {
++                    activeFrame.setTransmitCallback(frame.getTransmitCallback());
++                }
+     			activeData=activeFrame.getData(); 
+     			byteIndex=0;
+     		}
+diff --git a/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java b/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
+index a23390ddc..dd91b6686 100644
+--- a/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
++++ b/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
+@@ -352,6 +352,7 @@ public class AudioSplitter {
+ 			try {
+ 			// summarize all
+ 			boolean first = true;
++			Runnable transmitCallback = null;
+ 
+ 			final Iterator<AudioComponent> outsideRIterator = outsideComponents.valuesIterator();
+ 			while (outsideRIterator.hasNext()) {
+@@ -362,7 +363,9 @@ public class AudioSplitter {
+ 					if (first) {
+ 						System.arraycopy(current, 0, total, 0, total.length);
+ 						first = false;
++						transmitCallback = component.getTransmitCallback();
+ 					} else {
++						transmitCallback = null;
+ 						for (int i = 0; i < total.length; i++) {
+ 							total[i] += current[i];
+ 						}
+@@ -407,7 +410,7 @@ public class AudioSplitter {
+ 					return -1;
+ 				}
+ 				AudioComponent component = insideSIterator.next();
+-				component.offer(total);
++				component.offer(total, transmitCallback);
+ 			}
+ 
+ 			resubmitIfStarted(this);
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RTPOutput.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RTPOutput.java
+index 1d7b5f6e4..7416ac985 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RTPOutput.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RTPOutput.java
+@@ -126,6 +126,7 @@ public class RTPOutput extends AbstractSink {
+ 
+ 	@Override
+ 	public void onMediaTransfer(Frame frame) throws IOException {
++		Runnable transmitCallback = frame.getTransmitCallback();
+ 		// do transcoding
+ 		if (dsp != null && formats != null && !formats.isEmpty()) {
+ 			try {
+@@ -138,6 +139,7 @@ public class RTPOutput extends AbstractSink {
+ 		}
+ 
+ 		if (this.transmitter != null) {
++			frame.setTransmitCallback(transmitCallback);
+ 			this.transmitter.send(frame);
+ 		}
+ 
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+index 430dde21a..6458db8ee 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+@@ -147,10 +147,10 @@ public class RtpTransmitter {
+ 		this.currentFormat = null;
+ 	}
+ 	
+-	private void send(RtpPacket packet) throws IOException {
++	private boolean send(RtpPacket packet) throws IOException {
+ 		// Do not send data while DTLS handshake is ongoing. WebRTC calls only.
+ 		if(this.secure && !this.dtlsHandler.isHandshakeComplete()) {
+-			return;
++			return false;
+ 		}
+ 		
+ 		// Secure RTP packet. WebRTC calls only. 
+@@ -162,7 +162,7 @@ public class RtpTransmitter {
+ 			byte[] srtpData = this.dtlsHandler.encodeRTP(rtpData, 0, rtpData.length);
+ 			if(srtpData == null || srtpData.length == 0) {
+ 				LOGGER.warn("Could not secure RTP packet! Packet dropped.");
+-				return;
++				return false;
+ 			} else {
+ 				buffer.clear();
+ 				buffer.put(srtpData);
+@@ -170,12 +170,11 @@ public class RtpTransmitter {
+ 			}
+ 		}
+ 		
+-		if(packet != null) {
+-			channel.send(buffer, channel.socket().getRemoteSocketAddress());
+-			// send RTP packet to the network and update statistics for RTCP
++		if (channel.send(buffer, channel.socket().getRemoteSocketAddress()) > 0) {
+ 			statistics.onRtpSent(packet);
+-			
++			return true;
+ 		}
++		return false;
+ 	}
+ 	
+ 	public void sendDtmf(Frame frame) {
+@@ -260,10 +259,11 @@ public class RtpTransmitter {
+ 		timestamp = rtpClock.convertToRtpTime(timestamp);
+ 		rtpPacket.wrap(false, currentFormat.getID(), this.sequenceNumber++, timestamp, this.statistics.getSsrc(), frame.getData(), frame.getOffset(), frame.getLength());
+ 
++		Runnable transmitCallback = frame.getTransmitCallback();
+ 		frame.recycle();
+ 		try {
+-			if (isConnected()) {
+-				send(rtpPacket);
++			if (isConnected() && send(rtpPacket) && transmitCallback != null) {
++				transmitCallback.run();
+ 			}
+ 		} catch (PortUnreachableException e) {
+ 			// icmp unreachable received
+diff --git a/spi/src/main/java/org/restcomm/media/core/spi/memory/Frame.java b/spi/src/main/java/org/restcomm/media/core/spi/memory/Frame.java
+index 5382ad9b0..2aa626733 100644
+--- a/spi/src/main/java/org/restcomm/media/core/spi/memory/Frame.java
++++ b/spi/src/main/java/org/restcomm/media/core/spi/memory/Frame.java
+@@ -44,6 +44,7 @@ public class Frame {
+     private volatile boolean eom;
+     private volatile Format format;
+     private volatile String header;
++    private volatile Runnable transmitCallback;
+     
+     protected AtomicBoolean inPartition=new AtomicBoolean(false);
+     
+@@ -67,6 +68,14 @@ public class Frame {
+         this.header = header;
+     }
+     
++    public Runnable getTransmitCallback() {
++        return transmitCallback;
++    }
++
++    public void setTransmitCallback(Runnable callback) {
++        this.transmitCallback = callback;
++    }
++
+     public int getOffset() {
+         return offset;
+     }
+@@ -143,6 +152,7 @@ public class Frame {
+         frame.format = format;
+         frame.timestamp = timestamp;
+         frame.header = header;
++        frame.transmitCallback = transmitCallback;
+         return frame;
+     }
+ }
+diff --git a/spi/src/main/java/org/restcomm/media/core/spi/memory/Partition.java b/spi/src/main/java/org/restcomm/media/core/spi/memory/Partition.java
+index 50ae2042c..dac572825 100644
+--- a/spi/src/main/java/org/restcomm/media/core/spi/memory/Partition.java
++++ b/spi/src/main/java/org/restcomm/media/core/spi/memory/Partition.java
+@@ -55,6 +55,7 @@ public class Partition {
+     		return;
+     	}
+         frame.setHeader(null);
++        frame.setTransmitCallback(null);
+         frame.setDuration(Long.MAX_VALUE);
+         frame.setEOM(false);        
+         heap.offer(frame);

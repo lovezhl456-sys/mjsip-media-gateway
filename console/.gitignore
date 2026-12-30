@@ -1,0 +1,7 @@
+/archive/
+/site/
+*.wav
+*.pcm
+*.log
+/seat.json
+/node_modules/

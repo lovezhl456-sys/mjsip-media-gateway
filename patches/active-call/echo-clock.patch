@@ -1,0 +1,149 @@
+--- a/src/local_voice/call.rs
++++ b/src/local_voice/call.rs
+@@ -384,6 +384,7 @@
+     s: Arc<Session>,
+     stop: CancellationToken,
+     player: Player,
++    input_clock: bool,
+     model: Option<realtime::Model>,
+     recording: Option<recording::Capture>,
+     work_tx: mpsc::Sender<Block>,
+@@ -427,6 +428,9 @@
+         };
+         Self {
+             player: Player::new(s.rate),
++            input_clock: s.route == "9921"
++                && env("ACTIVE_CALL_LOCAL_RTP", "0") == "1"
++                && env("ACTIVE_CALL_DIRECT_ECHO_CLOCK", "0") == "1",
+             recording,
+             model,
+             turn: stop.child_token(),
+@@ -550,7 +554,11 @@
+         }
+     }
+ 
+-    fn on_event(&mut self, ev: Option<SessionEvent>) -> Result<bool> {
++    fn on_event(
++        &mut self,
++        ev: Option<SessionEvent>,
++        out: &mpsc::UnboundedSender<Bytes>,
++    ) -> Result<bool> {
+         match ev {
+             None | Some(SessionEvent::Hangup { .. } | SessionEvent::Reject { .. }) => {
+                 return Ok(false);
+@@ -611,8 +619,13 @@
+                     && env("ACTIVE_CALL_LOCAL_ECHO", "1") == "1"
+                     && data.len() == self.player.frame
+                 {
+-                    let g = self.s.state.lock().unwrap().generation;
+-                    self.player.push(g, &data, Source::Agent, 1500);
++                    let view = self.s.state.lock().unwrap();
++                    // 只对本机 9921 自回声沿用输入帧的时钟。外接 Agent 和已排队的音频按原代次播放。
++                    if self.input_clock && view.agent.is_none() && self.player.queue.is_empty() {
++                        return Ok(!view.active || out.send(data.into()).is_ok());
++                    } else {
++                        self.player.push(view.generation, &data, Source::Agent, 1500);
++                    }
+                 }
+                 if self.s.route != "9921" {
+                     if self.mic.len() == 6 {
+@@ -688,6 +701,13 @@
+                 self.player.tail.clear();
+             }
+             self.delegate_owns_audio = owns;
++        }
++        // 避免定时器补入第二条静音流。外部 Agent 在线时仍由原播放器调度。
++        if self.input_clock
++            && self.player.queue.is_empty()
++            && self.s.state.lock().unwrap().agent.is_none()
++        {
++            return Ok(!out.is_closed());
+         }
+         if let Err(error) = self.player.tick(&self.s, out) {
+             if out.is_closed() {
+@@ -778,7 +798,7 @@
+         loop {
+             tokio::select! {
+             _=self.stop.cancelled()=>break,
+-            ev = events.recv() => { if !self.on_event(ev)? { break; } }
++            ev = events.recv() => { if !self.on_event(ev, &out)? { break; } }
+             Some(command) = agent.recv() => self.agent_command(command),
+             Some(block) = self.work_rx.recv(), if self.player.queue.len()<25 => {
+                 if block.generation == self.s.state.lock().unwrap().generation { self.player.queue.push_back(block); }
+@@ -791,3 +811,65 @@
+         Ok(())
+     }
+ }
++
++#[cfg(test)]
++mod echo_clock_tests {
++    use super::*;
++
++    fn echo() -> Actor {
++        let cancel = CancellationToken::new();
++        let mut actor = Actor::new(
++            Voice::new(cancel.clone()).unwrap(),
++            Arc::new(sample_session("9921", 8000)),
++            None,
++            cancel,
++        );
++        actor.input_clock = true;
++        actor
++    }
++
++    fn frame(fill: u8) -> Option<SessionEvent> {
++        Some(SessionEvent::Binary {
++            track_id: "test".into(),
++            timestamp: 0,
++            data: vec![fill; 320],
++        })
++    }
++
++    #[tokio::test]
++    async fn returns_each_telephone_frame_once_without_extra_idle_output() {
++        let mut actor = echo();
++        let (tx, mut rx) = mpsc::unbounded_channel();
++        let (jobs, _) = mpsc::channel(1);
++        for i in 0..=255u8 {
++            assert!(actor.on_event(frame(i), &tx).unwrap());
++            assert!(actor.on_tick(&tx, &jobs).unwrap());
++            assert_eq!(&rx.try_recv().unwrap()[..], &[i; 320]);
++            assert!(rx.try_recv().is_err());
++            assert!(actor.player.queue.is_empty());
++        }
++        actor.s.state.lock().unwrap().active = false;
++        assert!(actor.on_event(frame(1), &tx).unwrap());
++        assert!(rx.try_recv().is_err());
++    }
++
++    #[tokio::test]
++    async fn attached_agent_owns_the_media_and_a_queued_frame_keeps_its_place() {
++        let mut actor = echo();
++        let (tx, mut rx) = mpsc::unbounded_channel();
++        let (to_agent, mut agent) = mpsc::channel(1);
++        let (jobs, _) = mpsc::channel(1);
++        actor.s.state.lock().unwrap().agent = Some(to_agent);
++        assert!(actor.on_event(frame(4), &tx).unwrap());
++        assert!(agent.try_recv().is_ok());
++        assert!(rx.try_recv().is_err());
++        actor.s.state.lock().unwrap().agent = None;
++        actor.agent_command(AgentInput::Pcm(1, vec![8; 320].into()));
++        assert!(actor.on_event(frame(9), &tx).unwrap());
++        for i in [8, 9] {
++            assert!(actor.on_tick(&tx, &jobs).unwrap());
++            assert_eq!(&rx.try_recv().unwrap()[..], &[i; 320]);
++        }
++        assert!(rx.try_recv().is_err());
++    }
++}
+--- a/src/local_voice/mod.rs
++++ b/src/local_voice/mod.rs
+@@ -347,7 +347,7 @@
+         .map(|r| (*r, available(r) && (!local_tts(r) || cosy)))
+         .collect();
+     Json(
+-        json!({"status":"UP","runtime":"rust","businessReply":business_ready(),"localCosyVoice":cosy,"routes":routes}),
++        json!({"status":"UP","runtime":"rust","directEchoClock":env("ACTIVE_CALL_DIRECT_ECHO_CLOCK", "0") == "1" && env("ACTIVE_CALL_LOCAL_RTP", "0") == "1","businessReply":business_ready(),"localCosyVoice":cosy,"routes":routes}),
+     )
+ }
+ async fn sessions(State(app): State<AppState>) -> Json<Vec<Value>> {

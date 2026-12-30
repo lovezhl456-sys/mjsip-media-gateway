@@ -1,0 +1,827 @@
+diff --git a/scheduler/src/main/java/org/restcomm/media/core/scheduler/OrderedTaskQueue.java b/scheduler/src/main/java/org/restcomm/media/core/scheduler/OrderedTaskQueue.java
+index 269edf0d7..af5f4c8ec 100644
+--- a/scheduler/src/main/java/org/restcomm/media/core/scheduler/OrderedTaskQueue.java
++++ b/scheduler/src/main/java/org/restcomm/media/core/scheduler/OrderedTaskQueue.java
+@@ -48,7 +48,7 @@ public class OrderedTaskQueue {
+      * @param task the task to be queued.
+      * @return TaskExecutor for the scheduled task.
+      */
+-    public void accept(Task task) {
++    public synchronized void accept(Task task) {
+     	if((activeIndex+1)%2==0)
+     	{
+     		if(!task.isInQueue0())
+@@ -72,7 +72,7 @@ public class OrderedTaskQueue {
+      * 
+      * @return task which has earliest dead line
+      */
+-    public Task poll() {
++    public synchronized Task poll() {
+     	Task result=null;
+     	if(activeIndex==0)
+     	{
+@@ -90,7 +90,7 @@ public class OrderedTaskQueue {
+     	return result;     		    
+     } 
+ 
+-    public void changePool()
++    public synchronized void changePool()
+     {
+     	activeIndex=(activeIndex+1)%2;      	
+     }
+@@ -98,7 +98,7 @@ public class OrderedTaskQueue {
+     /**
+      * Clean the queue.
+      */
+-    public void clear() {
++    public synchronized void clear() {
+     	taskList[0].clear();
+     	taskList[1].clear();    	    	    
+     }
+@@ -108,7 +108,7 @@ public class OrderedTaskQueue {
+      * 
+      * @return the size of the queue.
+      */
+-    public int size() {
++    public synchronized int size() {
+     	return taskList[activeIndex].size();    	
+     }
+ 
+diff --git a/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java b/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java
+index a0b4f5fa5..f3ced1474 100644
+--- a/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java
++++ b/scheduler/src/main/java/org/restcomm/media/core/scheduler/PriorityQueueScheduler.java
+@@ -22,483 +22,322 @@
+ 
+ package org.restcomm.media.core.scheduler;
+ 
+-import java.lang.InterruptedException;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.LinkedBlockingQueue;
++import java.util.concurrent.TimeUnit;
+ import java.util.concurrent.atomic.AtomicInteger;
+ import java.util.concurrent.locks.LockSupport;
+-
+ import org.apache.logging.log4j.LogManager;
+ import org.apache.logging.log4j.Logger;
+-import org.restcomm.media.core.concurrent.ConcurrentCyclicFIFO;
+ 
+-/**
+- * Implements scheduler with multi-level priority queue.
+- *
+- * This scheduler implementation follows to uniprocessor model with "super" thread.
+- * The "super" thread includes IO bound thread and one or more CPU bound threads
+- * with equal priorities.
+- *
+- * The actual priority is assigned to task instead of process and can be
+- * changed dynamically at runtime using the initial priority level, feedback
+- * and other parameters.
+- *
+- *
+- * @author Oifa Yulian
+- */
+-public class PriorityQueueScheduler  {
+-	//SS7 QUEUES
+-	public static final Integer RECEIVER_QUEUE=0;
+-	public static final Integer SENDER_QUEUE=1;
+-	
+-	//MANAGEMENT QUEUE FOR CONTROL PROCESSING
+-	public static final Integer MANAGEMENT_QUEUE=2;
+-	
+-	//UDP MANAGER QUEUE FOR POOLING CHANNELS
+-	public static final Integer UDP_MANAGER_QUEUE=3;	
+-	
+-	//CORE QUEUES
+-	public static final Integer INPUT_QUEUE=4;
+-	public static final Integer MIXER_MIX_QUEUE=5;
+-	public static final Integer OUTPUT_QUEUE=6;
+-	
+-	//HEARTBEAT QUEUE
+-	public static final Integer HEARTBEAT_QUEUE=-1;
+-	
+-    //The clock for time measurement
+-    private Clock clock;
+-
+-    //priority queue
+-    protected OrderedTaskQueue[] taskQueues = new OrderedTaskQueue[7];
+-
+-    protected OrderedTaskQueue[] heartBeatQueue = new OrderedTaskQueue[5];
+-    
+-    //CPU bound threads
+-    private CoreThread coreThread;
+-    private CriticalThread criticalThread;
+-    
+-    //flag indicating state of the scheduler
+-    private boolean isActive;
+-
+-    private Logger logger = LogManager.getLogger(PriorityQueueScheduler.class) ;
+-    
+-    private ConcurrentCyclicFIFO<Task> waitingTasks=new ConcurrentCyclicFIFO<Task>();
+-    private ConcurrentCyclicFIFO<Task> criticalTasks=new ConcurrentCyclicFIFO<Task>();
+-    
+-    private WorkerThread[] workerThreads;
+-    private CriticalWorkerThread[] criticalWorkerThreads;
+-
+-    /**
+-     * Creates new instance of scheduler.
+-     */
+-    public PriorityQueueScheduler(Clock clock) {
+-        this.clock = clock;
++/** Runs each phase in parallel, then advances the local media clock. */
++public class PriorityQueueScheduler {
++    public static final Integer RECEIVER_QUEUE = 0;
++    public static final Integer SENDER_QUEUE = 1;
++    public static final Integer MANAGEMENT_QUEUE = 2;
++    public static final Integer UDP_MANAGER_QUEUE = 3;
++    public static final Integer INPUT_QUEUE = 4;
++    public static final Integer MIXER_MIX_QUEUE = 5;
++    public static final Integer OUTPUT_QUEUE = 6;
++    public static final Integer HEARTBEAT_QUEUE = -1;
+ 
+-    	for(int i=0;i<taskQueues.length;i++) {
+-    		taskQueues[i]=new OrderedTaskQueue();
+-    	}
+-    	
+-    	for(int i=0;i<heartBeatQueue.length;i++) {
+-    		heartBeatQueue[i]=new OrderedTaskQueue();
+-    	}
+-    	
+-    	coreThread = new CoreThread("scheduler-core");  
+-    	criticalThread = new CriticalThread("scheduler-critical");
+-    	
+-        workerThreads=new WorkerThread[Runtime.getRuntime().availableProcessors()*2];
+-        criticalWorkerThreads=new CriticalWorkerThread[Runtime.getRuntime().availableProcessors() / 2];
+-        for(int i=0;i<workerThreads.length;i++) {
+-            workerThreads[i] = new WorkerThread("scheduler-worker-" + i);
+-        }
+-        
+-        for(int i=0;i<criticalWorkerThreads.length;i++) {
+-            criticalWorkerThreads[i] = new CriticalWorkerThread("scheduler-critical-worker-" + i);
+-        }
++    private static final Logger LOGGER = LogManager.getLogger(PriorityQueueScheduler.class);
++    public static final long MEDIA_CYCLE_MILLIS = 20L;
++    private static final long MEDIA_CYCLE_NANOS = TimeUnit.MILLISECONDS.toNanos(MEDIA_CYCLE_MILLIS);
++    private static final long CRITICAL_CYCLE_NANOS = TimeUnit.MILLISECONDS.toNanos(4);
++    private static final long STOP_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(2);
++
++    public interface Observer {
++        default void phase(int queue, long elapsedNanos) {}
++        default void overrun() {}
++        default void stopTimeout() {}
+     }
+-    
++
++    private final int workers;
++    private final int criticalWorkers;
++    private final String threadPrefix;
++    private final Observer observer;
++    private volatile Clock clock;
++    private volatile Run run;
++    private volatile long mediaCycle;
++
+     public PriorityQueueScheduler() {
+         this(null);
+     }
+ 
+-    /** Duration of one complete media scheduling cycle. */
+-    public static final long MEDIA_CYCLE_MILLIS = 20;
++    public PriorityQueueScheduler(Clock clock) {
++        this(clock, Runtime.getRuntime().availableProcessors() * 2,
++                Math.max(1, Runtime.getRuntime().availableProcessors() / 2), "scheduler", new Observer() {});
++    }
+ 
+-    /** Logical clock shared by the input, mixer and output stages. */
+-    public long getMediaCycle() {
+-        return coreThread.mediaCycle;
++    public PriorityQueueScheduler(Clock clock, int workers, int criticalWorkers, String threadPrefix,
++            Observer observer) {
++        if (workers < 1 || criticalWorkers < 1) {
++            throw new IllegalArgumentException("Both scheduler worker pools must be nonempty");
++        }
++        this.clock = clock;
++        this.workers = workers;
++        this.criticalWorkers = criticalWorkers;
++        this.threadPrefix = threadPrefix;
++        this.observer = observer;
+     }
+ 
+-    public int getPoolSize()
+-    {
+-    	return workerThreads.length;
++    public int getPoolSize() {
++        return workers;
+     }
+-    
+-    /**
+-     * Sets clock.
+-     *
+-     * @param clock the clock used for time measurement.
+-     */
++
+     public void setClock(Clock clock) {
+         this.clock = clock;
+     }
+ 
+-    /**
+-     * Gets the clock used by this scheduler.
+-     *
+-     * @return the clock object.
+-     */
+     public Clock getClock() {
+         return clock;
+     }
+ 
+-    /**
+-     * Queues task for execution according to its priority.
+-     *
+-     * @param task the task to be executed.
+-     */
+-    public void submit(Task task,Integer index) {
+-        task.activate(false);
+-        taskQueues[index].accept(task);
++    /** Logical clock shared by the input, mixer and output stages. */
++    public long getMediaCycle() {
++        return mediaCycle;
++    }
++
++    public boolean isHealthy() {
++        Run current = run;
++        return current != null && current.running;
+     }
+-    
+-    /**
+-     * Queues task for execution according to its priority.
+-     *
+-     * @param task the task to be executed.
+-     */
++
++    public void submit(Task task, Integer index) {
++        Run current = run;
++        if (current != null) {
++            current.submit(current.queues[index], task, false);
++        }
++    }
++
+     public void submitHeatbeat(Task task) {
+-        task.activate(true);
+-        heartBeatQueue[coreThread.runIndex].accept(task);
++        Run current = run;
++        if (current != null) {
++            current.submit(current.heartbeats[current.heartbeatIndex], task, true);
++        }
++    }
++
++    public void submit(TaskChain chain) {
++        if (isHealthy()) {
++            chain.start();
++        }
+     }
+-    
+-    /**
+-     * Queues chain of the tasks for execution.
+-     * 
+-     * @param taskChain the chain of the tasks
+-     */
+-    public void submit(TaskChain taskChain) {    	
+-        taskChain.start();
+-    }    
+-    
+-    /**
+-     * Starts scheduler.
+-     */
+-    public void start() {
+-    	if(this.isActive)
+-    		return;
+-    	
++
++    public synchronized void start() {
++        if (run != null) {
++            if (run.running) {
++                return;
++            }
++            throw new IllegalStateException("Previous scheduler run has not been reaped");
++        }
+         if (clock == null) {
+             throw new IllegalStateException("Clock is not set");
+         }
+-
+-        this.isActive = true;
+-        
+-        logger.info("Starting ");
+-        
+-        coreThread.activate();
+-        criticalThread.activate();
+-        for(int i=0;i<workerThreads.length;i++)
+-        	workerThreads[i].activate();
+-        
+-        for(int i=0;i<criticalWorkerThreads.length;i++)
+-        	criticalWorkerThreads[i].activate();        
+-        
+-        logger.info("Started ");
++        mediaCycle = 0;
++        Run next = new Run();
++        run = next;
++        try {
++            next.threads.forEach(Thread::start);
++        } catch (RuntimeException | Error failure) {
++            next.requestStop();
++            throw failure;
++        }
+     }
+ 
+-    /**
+-     * Stops scheduler.
+-     */
+     public void stop() {
+-        if (!this.isActive) {
+-            return;
++        Run current;
++        synchronized (this) {
++            current = run;
++            if (current == null) {
++                return;
++            }
++            if (current.threads.contains(Thread.currentThread())) {
++                throw new IllegalStateException("Scheduler stop requires an external lifecycle thread");
++            }
++            current.requestStop();
++        }
++
++        long deadline = System.nanoTime() + STOP_TIMEOUT_NANOS;
++        try {
++            for (Thread thread : current.threads) {
++                while (thread.isAlive()) {
++                    long remaining = deadline - System.nanoTime();
++                    if (remaining <= 0) {
++                        observer.stopTimeout();
++                        throw new IllegalStateException("Scheduler thread did not stop: " + thread.getName());
++                    }
++                    TimeUnit.NANOSECONDS.timedJoin(thread, remaining);
++                }
++            }
++        } catch (InterruptedException interrupted) {
++            Thread.currentThread().interrupt();
++            throw new IllegalStateException("Interrupted while stopping scheduler", interrupted);
+         }
+ 
+-        coreThread.shutdown();
+-        criticalThread.shutdown();
+-        for(int i=0;i<workerThreads.length;i++)
+-        	workerThreads[i].shutdown();
+-        
+-        for(int i=0;i<criticalWorkerThreads.length;i++)
+-        	criticalWorkerThreads[i].shutdown();
+-        
+-        try
+-        {
+-        	Thread.sleep(40);
++        synchronized (this) {
++            if (run == current) {
++                for (OrderedTaskQueue queue : current.queues) {
++                    queue.clear();
++                }
++                for (OrderedTaskQueue queue : current.heartbeats) {
++                    queue.clear();
++                }
++                run = null;
++            }
+         }
+-        catch(InterruptedException e)
+-		{                				
+-		}
+-        
+-        for(int i=0;i<taskQueues.length;i++)
+-        	taskQueues[i].clear();
+-        
+-        for(int i=0;i<heartBeatQueue.length;i++)
+-        	heartBeatQueue[i].clear();
+     }
+ 
+-    /**
+-     * Shows the miss rate.
+-     * 
+-     * @return the miss rate value;
+-     */
+     public double getMissRate() {
+-        return 0;
++        Run current = run;
++        return current == null || current.cycles == 0 ? 0 : (double) current.overruns / current.cycles;
+     }
+ 
+     public long getWorstExecutionTime() {
+-        return 0;
++        Run current = run;
++        return current == null ? 0 : current.worstCycleNanos;
+     }
+ 
+-    /**
+-     * Executor thread.
+-     */
+-    private class CoreThread extends Thread {        
+-        private volatile boolean active;
+-        private int currQueue=UDP_MANAGER_QUEUE;        
+-        private AtomicInteger activeTasksCount=new AtomicInteger();
+-        private long cycleStart=0;
+-        private volatile long mediaCycle;
+-        private int runIndex=0;
+-        private Object LOCK=new Object();
+-        
+-        public CoreThread(String name) {
+-            super(name);            
+-        }
+-        
+-        public void activate() {        	        	
+-        	this.active = true;
+-        	this.start();
+-        }
+-        
+-        public void notifyCompletion() {
+-        	if(activeTasksCount.decrementAndGet()==0)
+-        		LockSupport.unpark(coreThread); 	        	
+-        }
+-        
+-        @Override
+-        public void run() {        	
+-        	long cycleDuration;
+-        	
+-        	cycleStart = clock.getTime();
+-        	while(active)
+-        	{
+-                mediaCycle++;
+-        		currQueue=MANAGEMENT_QUEUE;
+-        		while(currQueue<=OUTPUT_QUEUE)
+-    			{    		
+-        			executeQueue(taskQueues[currQueue]);
+-					while(activeTasksCount.get()!=0)
+-						LockSupport.park();
+-					
+-					currQueue++;															
+-    			}				        		
+-        		
+-        		executeQueue(taskQueues[MANAGEMENT_QUEUE]);
+-        		while(activeTasksCount.get()!=0)
+-					LockSupport.park();					
+-        		
+-        		runIndex=(runIndex+1)%5;        		
+-    			executeQueue(heartBeatQueue[runIndex]);
+-        		while(activeTasksCount.get()!=0)
+-					LockSupport.park();
+-        		
+-        		executeQueue(taskQueues[MANAGEMENT_QUEUE]);
+-        		while(activeTasksCount.get()!=0)
+-					LockSupport.park();	
+-        		
+-        		//sleep till next cycle
+-        		cycleDuration=clock.getTime() - cycleStart;
+-                if(cycleDuration<MEDIA_CYCLE_MILLIS * 1000000L)
+-        			try  {                                               
+-                        sleep(MEDIA_CYCLE_MILLIS-cycleDuration/1000000L,(int)((MEDIA_CYCLE_MILLIS * 1000000L-cycleDuration)%1000000L));
+-        			}
+-                	catch(InterruptedException e)  {                                               
+-                		//lets continue
+-                	}
+-        		
+-                // Advance the logical 20 ms media clock.
+-                cycleStart += MEDIA_CYCLE_MILLIS * 1000000L;
+-        	}
+-        }
+-        
+-        private void executeQueue(OrderedTaskQueue currQueue)
+-        {
+-        	Task t;        	
+-        	currQueue.changePool();
+-            t = currQueue.poll();
+-            
+-            //submit all tasks in current queue
+-            while(t!=null)
+-            {
+-            	activeTasksCount.incrementAndGet();
+-            	waitingTasks.offer(t);
+-            	t = currQueue.poll();
+-            }            
++    private static OrderedTaskQueue[] queues(int count) {
++        OrderedTaskQueue[] queues = new OrderedTaskQueue[count];
++        for (int i = 0; i < count; i++) {
++            queues[i] = new OrderedTaskQueue();
+         }
++        return queues;
++    }
+ 
+-        /**
+-         * Terminates thread.
+-         */
+-        private void shutdown() {
+-            this.active = false;
+-        }
+-    }    
+-    
+-    /**
+-     * Executor thread.
+-     */
+-    private class CriticalThread extends Thread {        
+-        private volatile boolean active;
+-        private AtomicInteger activeTasksCount=new AtomicInteger();
+-        private long cycleStart=0;
+-        private Object LOCK=new Object();
+-        
+-        public CriticalThread(String name) {
+-            super(name);            
+-        }
+-        
+-        public void activate() {        	        	
+-        	this.active = true;
+-        	cycleStart = clock.getTime();
+-        	this.start();
+-        }
+-        
+-        public void notifyCompletion() {
+-        	if(activeTasksCount.decrementAndGet()==0)
+-        		LockSupport.unpark(criticalThread);        	        	
+-        }
+-        
+-        @Override
+-        public void run() {        	
+-        	long cycleDuration;
+-        	
+-        	while(active)
+-        	{
+-        		executeQueue(taskQueues[RECEIVER_QUEUE]);
+-        		while(activeTasksCount.get()!=0)
+-					LockSupport.park();	
+-        		
+-        		executeQueue(taskQueues[SENDER_QUEUE]);
+-        		while(activeTasksCount.get()!=0)
+-					LockSupport.park();
+-        		
+-        		//sleep till next cycle
+-        		cycleDuration=clock.getTime() - cycleStart;
+-        		if(cycleDuration<4000000L)
+-        			try  {                                               
+-        				sleep(4L-cycleDuration/1000000L,(int)((4000000L-cycleDuration)%1000000L));
+-        			}
+-                	catch(InterruptedException e)  {                                               
+-                		//lets continue
+-                	}
+-        		
+-        		//new cycle starts , updating cycle start time by 4ms
+-                cycleStart = cycleStart + 4000000L;                                              
+-        	}
+-        }
+-        
+-        private void executeQueue(OrderedTaskQueue currQueue)
+-        {
+-        	Task t;        	
+-        	currQueue.changePool();
+-            t = currQueue.poll();
+-            
+-            //submit all tasks in current queue
+-            while(t!=null)
+-            {
+-            	activeTasksCount.incrementAndGet();
+-            	criticalTasks.offer(t);
+-            	t = currQueue.poll();
+-            }            
+-        }
++    private final class Run {
++        final OrderedTaskQueue[] queues = queues(7);
++        final OrderedTaskQueue[] heartbeats = queues(5);
++        final List<Thread> threads = new ArrayList<>();
++        final Lane standard = new Lane("core", "worker", workers, false);
++        final Lane critical = new Lane("critical", "critical-worker", criticalWorkers, true);
++        volatile boolean running = true;
++        volatile int heartbeatIndex;
++        volatile long cycles;
++        volatile long overruns;
++        volatile long worstCycleNanos;
+ 
+-        /**
+-         * Terminates thread.
+-         */
+-        private void shutdown() {
+-            this.active = false;
+-        }
+-    }
+-    
+-    private class WorkerThread extends Thread {
+-    	private volatile boolean active;
+-    	private Task current;
+-    	
+-    	public WorkerThread(String name) {
+-    	    super(name);
++        void submit(OrderedTaskQueue queue, Task task, boolean heartbeat) {
++            synchronized (queue) {
++                if (running) {
++                    task.activate(heartbeat);
++                    queue.accept(task);
++                }
++            }
+         }
+-    	
+-    	public void run() {
+-    		while(active)
+-    		{
+-    			current=null;
+-    			while(current==null)
+-    			{
+-    				try
+-    				{
+-    					current=waitingTasks.take();
+-    				}
+-    				catch(Exception ex)
+-    				{
+-    					logger.warn("Could not poll waiting task in timely fashion. Will keep trying.");
+-    				}    				
+-    			}
+-    			current.run();
+-    			coreThread.notifyCompletion();    			
+-    		}
+-    	}
+-    	
+-    	public void activate() {        	        	
+-        	this.active = true;
+-        	this.start();
+-        }
+-    	
+-    	/**
+-         * Terminates thread.
+-         */
+-        private void shutdown() {
+-            this.active = false;
+-        }
+-    }
+-    
+-    private class CriticalWorkerThread extends Thread {
+-        
+-    	private volatile boolean active;
+-        private Task current;
+-        
+-        public CriticalWorkerThread(String name) {
+-            super(name);
++
++        Thread thread(String suffix, Runnable action) {
++            Thread thread = new Thread(action, threadPrefix + "-" + suffix);
++            thread.setUncaughtExceptionHandler((failedThread, failure) -> {
++                requestStop();
++                LOGGER.error("Media scheduler thread failed: " + failedThread.getName(), failure);
++            });
++            threads.add(thread);
++            return thread;
+         }
+-        
+-    	public void run() {
+-    		while(active)
+-    		{
+-    			current=null;
+-    			while(current==null)
+-    			{
+-    				try
+-    				{
+-    					current=criticalTasks.take();
+-    				}
+-    				catch(Exception ex)
+-    				{
+-    					
+-    				}    				
+-    			}
+-    			current.run();
+-    			criticalThread.notifyCompletion();
+-    		}
+-    	}
+-    	
+-    	public void activate() {        	        	
+-        	this.active = true;
+-        	this.start();
++
++        void requestStop() {
++            running = false;
++            for (Thread thread : threads) {
++                if (thread != Thread.currentThread()) {
++                    thread.interrupt();
++                }
++            }
+         }
+-    	
+-    	/**
+-         * Terminates thread.
+-         */
+-        private void shutdown() {
+-            this.active = false;
++
++        final class Lane {
++            final LinkedBlockingQueue<Task> ready = new LinkedBlockingQueue<>();
++            final AtomicInteger pending = new AtomicInteger();
++            final Thread coordinator;
++            final boolean urgent;
++
++            Lane(String coordinatorName, String workerName, int workerCount, boolean urgent) {
++                this.urgent = urgent;
++                coordinator = thread(coordinatorName, this::coordinate);
++                for (int i = 0; i < workerCount; i++) {
++                    thread(workerName + "-" + i, this::work);
++                }
++            }
++
++            void coordinate() {
++                long period = urgent ? CRITICAL_CYCLE_NANOS : MEDIA_CYCLE_NANOS;
++                long nextCycle = clock.getTime();
++                while (running) {
++                    long began = clock.getTime();
++                    if (urgent) {
++                        phase(queues[RECEIVER_QUEUE], RECEIVER_QUEUE);
++                        phase(queues[SENDER_QUEUE], SENDER_QUEUE);
++                    } else {
++                        for (int stage = MANAGEMENT_QUEUE; stage <= OUTPUT_QUEUE; stage++) {
++                            phase(queues[stage], stage);
++                        }
++                        phase(queues[MANAGEMENT_QUEUE], MANAGEMENT_QUEUE);
++                        heartbeatIndex = (heartbeatIndex + 1) % heartbeats.length;
++                        phase(heartbeats[heartbeatIndex], HEARTBEAT_QUEUE);
++                        phase(queues[MANAGEMENT_QUEUE], MANAGEMENT_QUEUE);
++                        long elapsed = clock.getTime() - began;
++                        worstCycleNanos = Math.max(worstCycleNanos, elapsed);
++                        cycles++;
++                        if (elapsed > period) {
++                            overruns++;
++                            observer.overrun();
++                        }
++                    }
++
++                    nextCycle += period;
++                    while (running && nextCycle > clock.getTime()) {
++                        LockSupport.parkNanos(nextCycle - clock.getTime());
++                        // A live scheduler does not use interrupt as a wake-up signal.
++                        Thread.interrupted();
++                    }
++                    if (!urgent) {
++                        mediaCycle++;
++                    }
++                }
++            }
++
++            void phase(OrderedTaskQueue queue, int stage) {
++                if (!running) {
++                    return;
++                }
++                long began = clock.getTime();
++                queue.changePool();
++                Task task;
++                while (running && (task = queue.poll()) != null) {
++                    pending.incrementAndGet();
++                    ready.add(task);
++                }
++                while (running && pending.get() != 0) {
++                    LockSupport.park();
++                    Thread.interrupted();
++                }
++                observer.phase(stage, clock.getTime() - began);
++            }
++
++            void work() {
++                while (running) {
++                    Task task;
++                    try {
++                        task = ready.take();
++                    } catch (InterruptedException interrupted) {
++                        continue;
++                    }
++                    try {
++                        if (running) {
++                            task.run();
++                        }
++                    } catch (RuntimeException | Error failure) {
++                        requestStop();
++                        throw failure;
++                    } finally {
++                        if (pending.decrementAndGet() == 0) {
++                            LockSupport.unpark(coordinator);
++                        }
++                    }
++                }
++            }
+         }
+     }
+ }
+diff --git a/scheduler/src/main/java/org/restcomm/media/core/scheduler/ServiceScheduler.java b/scheduler/src/main/java/org/restcomm/media/core/scheduler/ServiceScheduler.java
+index 14200569f..42d35f9f7 100644
+--- a/scheduler/src/main/java/org/restcomm/media/core/scheduler/ServiceScheduler.java
++++ b/scheduler/src/main/java/org/restcomm/media/core/scheduler/ServiceScheduler.java
+@@ -52,7 +52,7 @@ public class ServiceScheduler implements Scheduler {
+ 
+     private volatile boolean started;
+     private final Clock wallClock;
+-    private ScheduledExecutorService executor;
++    private volatile ScheduledExecutorService executor;
+     private final ThreadFactory threadFactory = new ThreadFactory() {
+ 
+         private AtomicInteger index = new AtomicInteger(0);
+@@ -124,7 +124,8 @@ public class ServiceScheduler implements Scheduler {
+ 
+     @Override
+     public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+-        return this.executor.awaitTermination(timeout, unit);
++        ScheduledExecutorService current = this.executor;
++        return current == null || current.awaitTermination(timeout, unit);
+     }
+ 
+ }

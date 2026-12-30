@@ -1,0 +1,13 @@
+-Dmjsip.atd.tailCheck=true
+-Dmjsip.atd.confirmedEnd=true
+-Dmjsip.atd.measuredEnd=true
+-Dmjsip.atd.dynamicEnd=true
+-Dmjsip.atd.previewHead=true
+-Dmjsip.atd.trimFirst=true
+-Dmjsip.atd.responsivePause=true
+-Dmjsip.atd.bargeGuard=true
+-Dmjsip.atd.contextFocus=true
+-Dmjsip.atd.focusAfterAudio=true
+-Dmjsip.atd.firstQuestion=true
+-Dmjsip.atd.idleCatchUp=true
+-Dmjsip.atd.dualTurn=true

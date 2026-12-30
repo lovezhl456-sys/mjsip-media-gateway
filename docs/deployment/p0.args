@@ -1,0 +1,4 @@
+-Dmjsip.atd.earlyPause=true
+-Dmjsip.atd.earlyRefresh=true
+-Dmjsip.atd.confirmedEnd=true
+-Dmjsip.atd.retainWarm=true

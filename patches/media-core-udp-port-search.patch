@@ -1,0 +1,108 @@
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/PortManager.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/PortManager.java
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/PortManager.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/PortManager.java
+@@ -48,4 +48,9 @@
+     int getHighest();
+ 
++    /** Maximum number of automatic port candidates to try in one bind. */
++    default int candidateCount() {
++        return 100;
++    }
++
+     /**
+      * Gets the current port.
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/RtpPortManager.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/RtpPortManager.java
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/RtpPortManager.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/RtpPortManager.java
+@@ -72,4 +72,9 @@
+ 
+     @Override
++    public int candidateCount() {
++        return step;
++    }
++
++    @Override
+     public int next() {
+         return this.maximum - (this.current.getAndAdd(1) % step) * 2;
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
+@@ -357,57 +357,26 @@
+      */
+     public void bind(DatagramChannel channel, int port) throws IOException {
+-        // select port if wildcarded
+-        if (port == PORT_ANY) {
+-            port = portManager.next();
+-        }
+-
+-        // try bind
+-        IOException ex = null;
+-        for (int q = 0; q < 100; q++) {
++        bind(channel, port, bindAddress, portManager);
++    }
++
++    /** Binds a socket to the local bind address and specified port. */
++    public void bindLocal(DatagramChannel channel, int port) throws IOException {
++        bind(channel, port, localBindAddress, localPortManager);
++    }
++
++    private void bind(DatagramChannel channel, int port, String address, PortManager manager) throws IOException {
++        int attempts = port == PORT_ANY ? manager.candidateCount() : 100;
++        int candidate = port == PORT_ANY ? manager.next() : port;
++        for (int attempt = 1; ; attempt++) {
+             try {
+-                channel.bind(new InetSocketAddress(bindAddress, port));
+-                ex = null;
+-                break;
+-            } catch (IOException e) {
+-                ex = e;
+-                logger.info("Failed trying to bind " + bindAddress + ":" + port);
+-                port = portManager.next();
+-            }
+-        }
+-
+-        if (ex != null) {
+-            throw ex;
+-        }
+-    }
+-
+-    /**
+-     * Binds socket to global bind address and specified port.
+-     * 
+-     * @param channel the channel
+-     * @param port the port to bind to
+-     * @throws IOException
+-     */
+-    public void bindLocal(DatagramChannel channel, int port) throws IOException {
+-        // select port if wildcarded
+-        if (port == PORT_ANY) {
+-            port = localPortManager.next();
+-        }
+-
+-        // try bind
+-        IOException ex = null;
+-        for (int q = 0; q < 100; q++) {
+-            try {
+-                channel.bind(new InetSocketAddress(localBindAddress, port));
+-                ex = null;
+-                break;
+-            } catch (IOException e) {
+-                ex = e;
+-                logger.info("Failed trying to bind " + localBindAddress + ":" + port);
+-                port = localPortManager.next();
+-            }
+-        }
+-
+-        if (ex != null) {
+-            throw ex;
++                channel.bind(new InetSocketAddress(address, candidate));
++                return;
++            } catch (IOException error) {
++                if (attempt >= attempts) {
++                    throw error;
++                }
++                logger.debug("Failed trying to bind {}:{}", address, candidate);
++            }
++            candidate = manager.next();
+         }
+     }

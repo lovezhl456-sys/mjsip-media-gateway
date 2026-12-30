@@ -1,0 +1,20 @@
+<!--
+  放入 FreeSWITCH dialplan 的 context（例如 conf/dialplan/default.xml 的 include 目录）后 reloadxml。
+  拨打 9900 会把 SIP/RTP 呼叫送到本机 Java Speech Gateway 127.0.0.1:5070。
+-->
+<include>
+  <extension name="speech-gateway-java-poc">
+    <condition field="destination_number" expression="^9900$">
+      <action application="set" data="absolute_codec_string=PCMU,PCMA"/>
+      <action application="set" data="rtp_digit_delay=40"/>
+      <!-- Keep the gateway leg from flushing queued speech at RTP talkspurt boundaries. -->
+      <action application="export" data="nolocal:rtp_manual_rtp_bugs=IGNORE_MARK_BIT"/>
+      <action application="export" data="nolocal:rtp_autoflush_during_bridge=false"/>
+      <!-- Keep late speech after locally generated comfort noise on the gateway leg. -->
+      <action application="export" data="nolocal:execute_on_answer_speech_gateway=jitterbuffer pause"/>
+      <!-- 可选 RTP 代理模式。先在网关启用 RTP_IDLE_KEEPALIVE=true，再启用下一行。 -->
+      <!-- <action application="set" data="proxy_media=true"/> -->
+      <action application="bridge" data="sofia/internal/speech-gateway@127.0.0.1:5070"/>
+    </condition>
+  </extension>
+</include>

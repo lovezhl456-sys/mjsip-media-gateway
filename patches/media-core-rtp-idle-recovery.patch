@@ -1,0 +1,87 @@
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+index e8d7264..2a7a48c 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+@@ -178,6 +178,10 @@ public class RtpChannel extends MultiplexedChannel implements DtlsListener, IceE
+         this.rtpHandler.setG711Overflow(observer);
+     }
+ 
++    public byte[] pollIdleG711(int type) {
++        return this.rtpHandler.pollIdleG711(type);
++    }
++
+     public void discardQueuedG711() {
+         this.rtpHandler.discardQueuedG711();
+     }
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java
+index 30eea1d..81d562a 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java
+@@ -126,6 +126,11 @@ public class RtpHandler implements PacketHandler {
+ 		this.jitterBuffer.setG711Overflow(observer);
+ 	}
+ 
++	public byte[] pollIdleG711(int type) {
++		if (!rtpInput.getAudioInput().isEmpty()) return null;
++		return this.jitterBuffer.pollIdleG711(type);
++	}
++
+ 	public void discardQueuedG711() {
+ 		this.jitterBuffer.discardQueuedG711();
+ 	}
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
+index 1850d92..daedc7c 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
+@@ -60,6 +60,10 @@ public class AudioChannel extends MediaChannel {
+ 		this.rtpChannel.setG711Overflow(observer);
+ 	}
+ 
++	public byte[] pollIdleG711(int type) {
++		return this.rtpChannel.pollIdleG711(type);
++	}
++
+ 	public void discardQueuedG711() {
+ 		this.rtpChannel.discardQueuedG711();
+ 	}
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java b/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
+index 6bd12a8..7742a5c 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
+@@ -438,6 +438,36 @@ public class FixedJitterBuffer implements JitterBuffer, Serializable {
+         return frame;
+     }
+ 
++    // 下游已连续收到数字静音且确认时钟落后时，允许它在同一拍接收下一包真实静音。
++    // 不降低配置的防抖余量。遇到乱序、缺包、非标准帧、任何非静音样本直接使用原时钟。
++    public byte[] pollIdleG711(int type) {
++        if (!lock.tryLock()) return null;
++        try {
++            if (!ready.get() || !useBuffer || jitterBufferSize != 20 || flushBuffered || g711Overflow != null
++                    || queue.size() < 3 || format == null || format.getID() != type
++                    || (type != 0 && type != 8) || format.getClockRate() != 8000) return null;
++            Frame head = queue.get(0);
++            if (arrivalDeadLine != rtpClock.convertToRtpTime(head.getTimestamp())) return null;
++            for (int i = 0; i < 3; i++) {
++                Frame f = queue.get(i);
++                if (f.getTimestamp() != head.getTimestamp() + 20L * i
++                        || ((f.getSequenceNumber() - head.getSequenceNumber()) & 65535) != i
++                        || !digitalSilence(f, type)) return null;
++            }
++            // 与常规读取共用时标与内存归还路径。保留两包，其首尾之差仍有 20 毫秒。
++            Frame available = safeRead();
++            if (available == null) return null;
++            try {
++                return java.util.Arrays.copyOfRange(available.getData(), available.getOffset(),
++                        available.getOffset() + available.getLength());
++            } finally {
++                available.recycle();
++            }
++        } finally {
++            lock.unlock();
++        }
++    }
++
+     private Frame safeRead() {
+         discardIfRequested();
+         if (queue.size() == 0) {

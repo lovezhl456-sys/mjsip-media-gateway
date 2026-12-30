@@ -1,0 +1,150 @@
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+index 0d2fc55fb..e8d7264b6 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+@@ -175,4 +175,12 @@ public class RtpChannel extends MultiplexedChannel implements DtlsListener, IceE
+     }
+ 
++    public void setG711Overflow(java.util.function.IntConsumer observer) {
++        this.rtpHandler.setG711Overflow(observer);
++    }
++
++    public void discardQueuedG711() {
++        this.rtpHandler.discardQueuedG711();
++    }
++
+     public Processor getInputDsp() {
+         return this.rtpHandler.getRtpInput().getDsp();
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java
+index e68d6ddcc..30eea1d38 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java
+@@ -30,5 +30,4 @@ import org.restcomm.media.core.network.deprecated.channel.PacketHandlerException
+ import org.restcomm.media.core.rtcp.RtcpHeader;
+ import org.restcomm.media.core.rtp.jitter.FixedJitterBuffer;
+-import org.restcomm.media.core.rtp.jitter.JitterBuffer;
+ import org.restcomm.media.core.rtp.rfc2833.DtmfInput;
+ import org.restcomm.media.core.rtp.secure.DtlsHandler;
+@@ -55,5 +54,5 @@ public class RtpHandler implements PacketHandler {
+ 	private final RtpClock oobClock;
+ 	
+-	private JitterBuffer jitterBuffer;
++	private FixedJitterBuffer jitterBuffer;
+ 	private int jitterBufferSize;
+ 	private final RTPInput rtpInput;
+@@ -124,4 +123,12 @@ public class RtpHandler implements PacketHandler {
+ 	}
+ 	
++	public void setG711Overflow(java.util.function.IntConsumer observer) {
++		this.jitterBuffer.setG711Overflow(observer);
++	}
++
++	public void discardQueuedG711() {
++		this.jitterBuffer.discardQueuedG711();
++	}
++
+ 	public void useJitterBuffer(boolean useBuffer) {
+ 		this.jitterBuffer.setInUse(useBuffer);
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
+index ad264c7fe..1850d92d4 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
+@@ -57,4 +57,12 @@ public class AudioChannel extends MediaChannel {
+ 	}
+ 
++	public void setG711Overflow(java.util.function.IntConsumer observer) {
++		this.rtpChannel.setG711Overflow(observer);
++	}
++
++	public void discardQueuedG711() {
++		this.rtpChannel.discardQueuedG711();
++	}
++
+ 	public AudioComponent getAudioComponent() {
+ 		return this.rtpChannel.getAudioComponent();
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java b/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
+index c107418aa..6bd12a86b 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
+@@ -199,5 +199,54 @@ public class FixedJitterBuffer implements JitterBuffer, Serializable {
+     }
+ 
++    private transient volatile java.util.function.IntConsumer g711Overflow;
++    private volatile boolean flushBuffered;
++
++    // 仅由选中的媒体通道启用。观察值是被丢弃帧在有序队列中的位置。
++    public void setG711Overflow(java.util.function.IntConsumer overflow) {
++        this.g711Overflow = overflow;
++    }
++
++    public void discardQueuedG711() {
++        if (g711Overflow != null) flushBuffered = true;
++    }
++
++    private void discardIfRequested() {
++        if (!flushBuffered) return;
++        flushBuffered = false;
++        while (!queue.isEmpty()) queue.remove(queue.size() - 1).recycle();
++        duration = 0;
++        ready.set(false);
++    }
++
++    // 只识别完整的 20 ms PCMU/PCMA 数字静音，不用响度阈值吞掉轻声或背景噪音。
++    private boolean digitalSilence(Frame frame, int type) {
++        if (frame.getLength() != 160 || frame.getFormat() != format.getFormat()) return false;
++        byte[] data = frame.getData();
++        int silence = type == 0 ? 0x7f : 0x55;
++        int end = frame.getOffset() + frame.getLength();
++        for (int i = frame.getOffset(); i < end; i++) {
++            if ((data[i] & 0x7f) != silence) return false;
++        }
++        return true;
++    }
++
++    private int overflowIndex() {
++        int type = format.getID();
++        int last = queue.size() - 1;
++        if ((type != 0 && type != 8) || format.getClockRate() != 8000
++                || digitalSilence(queue.get(0), type)
++                || queue.get(last).getTimestamp() - queue.get(0).getTimestamp() > 800) return 0;
++        // 只压缩连续的数字静音。保留最新包与至少一帧间隔，不增加十帧容量。
++        boolean followingQuiet = digitalSilence(queue.get(last),type);
++        for (int i = last - 1; i > 0; --i) {
++            boolean quiet = digitalSilence(queue.get(i),type);
++            if (quiet && followingQuiet) return i;
++            followingQuiet = quiet;
++        }
++        return 0;
++    }
++
+     private void safeWrite(RtpPacket packet, RTPFormat format) {
++        discardIfRequested();
+         if (this.format == null || this.format.getID() != format.getID()) {
+             this.format = format;
+@@ -275,4 +324,13 @@ public class FixedJitterBuffer implements JitterBuffer, Serializable {
+             queue.add(currIndex + 1, f);
+ 
++            // 在重算时长前完成淘汰。默认路径仍由下面原有的溢出逻辑处理。
++            java.util.function.IntConsumer observer = g711Overflow;
++            if (observer != null && queue.size() > QUEUE_SIZE) {
++                int index = overflowIndex();
++                queue.remove(index).recycle();
++                dropCount++;
++                observer.accept(index);
++            }
++
+             // recalculate duration of each frame in queue and overall duration
+             // since we could insert the frame in the middle of the queue
+@@ -382,4 +440,5 @@ public class FixedJitterBuffer implements JitterBuffer, Serializable {
+ 
+     private Frame safeRead() {
++        discardIfRequested();
+         if (queue.size() == 0) {
+             this.ready.set(false);
+@@ -436,4 +495,6 @@ public class FixedJitterBuffer implements JitterBuffer, Serializable {
+ 
+     public void restart() {
++        g711Overflow = null;
++        flushBuffered = false;
+         reset();
+         this.ready.set(false);

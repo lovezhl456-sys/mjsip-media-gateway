@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+<scenario name="cancel-after-answer">
+  <send><![CDATA[
+INVITE sip:gateway@[remote_ip]:[remote_port] SIP/2.0
+Via: SIP/2.0/UDP [local_ip]:[local_port];branch=z9hG4bK-[pid]-[call_number]-invite;rport
+From: <sip:sipp@[local_ip]:[local_port]>;tag=[pid]SIPpTag[call_number]
+To: <sip:gateway@[remote_ip]:[remote_port]>
+Call-ID: [call_id]
+CSeq: 1 INVITE
+Max-Forwards: 70
+Contact: <sip:sipp@[local_ip]:[local_port]>
+Content-Type: application/sdp
+Content-Length: [len]
+
+v=0
+o=sipp 1 1 IN IP4 [media_ip]
+s=Gateway SIPp
+c=IN IP4 [media_ip]
+t=0 0
+m=audio [media_port] RTP/AVP 8
+a=rtpmap:8 PCMA/8000
+a=ptime:20
+a=sendrecv
+  ]]></send>
+  <recv response="100" optional="true"/>
+  <recv response="200">
+    <action>
+      <ereg regexp="m=audio [0-9]+ RTP/AVP 8" search_in="body" check_it="true" assign_to="1"/>
+      <ereg regexp=".*" search_in="hdr" header="To:" check_it="true" assign_to="2"/>
+    </action>
+  </recv>
+  <send><![CDATA[
+ACK sip:gateway@[remote_ip]:[remote_port] SIP/2.0
+Via: SIP/2.0/UDP [local_ip]:[local_port];branch=z9hG4bK-[pid]-[call_number]-ack;rport
+From: <sip:sipp@[local_ip]:[local_port]>;tag=[pid]SIPpTag[call_number]
+[last_To:]
+Call-ID: [call_id]
+CSeq: 1 ACK
+Max-Forwards: 70
+Contact: <sip:sipp@[local_ip]:[local_port]>
+Content-Length: [len]
+
+
+  ]]></send>
+  <send><![CDATA[
+CANCEL sip:gateway@[remote_ip]:[remote_port] SIP/2.0
+Via: SIP/2.0/UDP [local_ip]:[local_port];branch=z9hG4bK-[pid]-[call_number]-invite;rport
+From: <sip:sipp@[local_ip]:[local_port]>;tag=[pid]SIPpTag[call_number]
+To: <sip:gateway@[remote_ip]:[remote_port]>
+Call-ID: [call_id]
+CSeq: 1 CANCEL
+Max-Forwards: 70
+Contact: <sip:sipp@[local_ip]:[local_port]>
+Content-Length: [len]
+
+
+  ]]></send>
+  <recv response="481"/>
+  <send><![CDATA[
+BYE sip:gateway@[remote_ip]:[remote_port] SIP/2.0
+Via: SIP/2.0/UDP [local_ip]:[local_port];branch=z9hG4bK-[pid]-[call_number]-bye;rport
+From: <sip:sipp@[local_ip]:[local_port]>;tag=[pid]SIPpTag[call_number]
+To: [$2]
+Call-ID: [call_id]
+CSeq: 2 BYE
+Max-Forwards: 70
+Contact: <sip:sipp@[local_ip]:[local_port]>
+Content-Length: [len]
+
+
+  ]]></send>
+  <recv response="200"/>
+  <Reference variables="1"/>
+</scenario>

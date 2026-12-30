@@ -1,0 +1,378 @@
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/IPAddressCompare.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/IPAddressCompare.java
+index ccf80f925..eacda84d4 100644
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/IPAddressCompare.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/IPAddressCompare.java
+@@ -19,7 +19,10 @@
+ */
+ package org.restcomm.media.core.network.deprecated;
+ 
+-import sun.net.util.IPAddressUtil;
++import java.net.Inet6Address;
++import java.net.InetAddress;
++import java.net.UnknownHostException;
++import java.util.regex.Pattern;
+ 
+ /**
+  * Helper functions to check whether ip address is in network with specified subnet mask
+@@ -29,6 +32,8 @@ import sun.net.util.IPAddressUtil;
+  */
+ public class IPAddressCompare 
+ {
++    private static final Pattern IPV4_PATTERN = Pattern.compile("[0-9]{1,3}(\\.[0-9]{1,3}){3}");
++
+ 
+ 	/**
+ 	*  Checks whether ipAddress is in IPV4 network with specified subnet 
+@@ -69,12 +74,12 @@ public class IPAddressCompare
+ 	*/
+     public static IPAddressType getAddressType(String ipAddress)
+     {
+-    	if(IPAddressUtil.isIPv4LiteralAddress(ipAddress))
++        if(addressToByteArrayV4(ipAddress) != null)
+     		return IPAddressType.IPV4;
+-    	
+-    	if(IPAddressUtil.isIPv6LiteralAddress(ipAddress))
++
++        if(addressToByteArrayV6(ipAddress) != null)
+     		return IPAddressType.IPV6;
+-    	
++
+     	return IPAddressType.INVALID;
+     }
+     
+@@ -83,7 +88,26 @@ public class IPAddressCompare
+ 	*/
+     public static byte[] addressToByteArrayV4(String ipAddress)
+     {
+-    	return IPAddressUtil.textToNumericFormatV4(ipAddress);
++        if(ipAddress == null || !IPV4_PATTERN.matcher(ipAddress).matches())
++            return null;
++
++        String[] octets = ipAddress.split("\\.", -1);
++        byte[] result = new byte[4];
++        for(int i = 0; i < octets.length; i++)
++        {
++            try
++            {
++                int value = Integer.parseInt(octets[i]);
++                if(value < 0 || value > 255)
++                    return null;
++                result[i] = (byte) value;
++            }
++            catch(NumberFormatException e)
++            {
++                return null;
++            }
++        }
++        return result;
+     }
+     
+     /**
+@@ -91,6 +115,19 @@ public class IPAddressCompare
+ 	*/
+     public static byte[] addressToByteArrayV6(String ipAddress)
+     {
+-    	return IPAddressUtil.textToNumericFormatV6(ipAddress);
++        if(ipAddress == null || ipAddress.indexOf(':') < 0)
++            return null;
++
++        try
++        {
++            InetAddress address = InetAddress.getByName(ipAddress);
++            if(address instanceof Inet6Address)
++                return address.getAddress();
++        }
++        catch(UnknownHostException e)
++        {
++            // 非法字面量由 null 表示，与旧 IPAddressUtil 合同一致。
++        }
++        return null;
+     }
+ }
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/RtpPortManager.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/RtpPortManager.java
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/RtpPortManager.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/RtpPortManager.java
+@@ -50,6 +50,6 @@ public class RtpPortManager implements PortManager {
+         this.minimum = (minimum % 2 == 0) ? minimum : minimum + 1;
+         this.maximum = (maximum % 2 == 0) ? maximum : maximum - 1;
+-        this.step = (this.maximum - this.minimum) / 2;
++        this.step = ((this.maximum - this.minimum) / 2) + 1;
+         this.current = new AtomicInteger(0);
+     }
+ 
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/UdpManager.java
+@@ -460,7 +460,8 @@ public class UdpManager {
+                     logger.info("Initialized UDP interface[" + inet + "]: bind address=" + bindAddress);
+                 } catch (IOException e) {
+                     logger.error("An error occurred while initializing the polling tasks", e);
+                     stop();
++                    throw new IllegalStateException("Could not initialize UDP manager", e);
+                 }
+             }
+         }
+diff --git a/resource/dtmf/pom.xml b/resource/dtmf/pom.xml
+index d34517c2b..d48adace2 100644
+--- a/resource/dtmf/pom.xml
++++ b/resource/dtmf/pom.xml
+@@ -14,16 +14,6 @@
+     <artifactId>media-core-resource-dtmf</artifactId>
+     <name>media-core-resource-dtmf</name>
+ 
+-    <dependencies>
+-        <!-- Test -->
+-        <dependency>
+-            <groupId>org.restcomm.media.core</groupId>
+-            <artifactId>media-core-pcap</artifactId>
+-            <version>${project.version}</version>
+-            <scope>test</scope>
+-        </dependency>
+-    </dependencies>
+-
+     <build>
+         <plugins>
+             <plugin>
+diff --git a/rtp/pom.xml b/rtp/pom.xml
+index f8c5d6e07..0468129bf 100644
+--- a/rtp/pom.xml
++++ b/rtp/pom.xml
+@@ -41,12 +41,6 @@
+             <version>${project.version}</version>
+         </dependency>
+ 
+-        <dependency>
+-            <groupId>org.restcomm.media.core</groupId>
+-            <artifactId>media-core-pcap</artifactId>
+-            <version>${project.version}</version>
+-            <scope>test</scope>
+-        </dependency>
+         <dependency>
+             <groupId>org.restcomm.media.core.codec</groupId>
+             <artifactId>media-core-codec-g711</artifactId>
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/CnameGenerator.java b/rtp/src/main/java/org/restcomm/media/core/rtp/CnameGenerator.java
+index 02eeacaf3..704b72c44 100644
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/CnameGenerator.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/CnameGenerator.java
+@@ -21,10 +21,9 @@
+ package org.restcomm.media.core.rtp;
+ 
+ import java.nio.ByteBuffer;
++import java.util.Base64;
+ import java.util.UUID;
+ 
+-import javax.xml.bind.DatatypeConverter;
+-
+ /**
+  * Generates unique CNAME between different RTP sessions.
+  * <p>
+@@ -80,7 +79,7 @@ public class CnameGenerator {
+ 		buffer.get(data, 0, 12);
+ 		
+ 		// convert the least 96 bits to ASCII Base64
+-		return DatatypeConverter.printBase64Binary(data);
++		return Base64.getEncoder().encodeToString(data);
+ 	}
+ 
+-}
+\ No newline at end of file
++}
+diff --git a/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java b/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
+index c6de5fbfd..6f716666a 100644
+--- a/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
++++ b/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
+@@ -111,19 +111,31 @@ public class AudioSplitter {
+ 	}
+ 
+ 	public void start() {
+-	    if(!this.started.get()) {
+-	        mixCount.set(0);
+-	        started.set(true);
+-	        scheduler.submit(insideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
+-	        scheduler.submit(outsideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++	    synchronized (started) {
++	        if(!this.started.get()) {
++	            mixCount.set(0);
++	            started.set(true);
++	            scheduler.submit(insideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++	            scheduler.submit(outsideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++	        }
+ 	    }
+ 	}
+ 
+ 	public void stop() {
+-	    if(this.started.get()) {
+-	        started.set(false);
+-	        insideMixer.cancel();
+-	        outsideMixer.cancel();
++	    synchronized (started) {
++	        if(this.started.get()) {
++	            started.set(false);
++	            insideMixer.cancel();
++	            outsideMixer.cancel();
++	        }
++	    }
++	}
++
++	private void resubmitIfStarted(Task task) {
++	    synchronized (started) {
++	        if (started.get()) {
++	            scheduler.submit(task, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++	        }
+ 	    }
+ 	}
+ 
+@@ -142,6 +154,9 @@ public class AudioSplitter {
+ 
+ 		@Override
+ 		public long perform() {
++			if (!started.get()) {
++				return -1;
++			}
+ 			// summarize all
+ 			boolean first = true;
+ 
+@@ -163,7 +178,7 @@ public class AudioSplitter {
+ 			}
+ 
+ 			if (first) {
+-				scheduler.submit(this, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++				resubmitIfStarted(this);
+ 				mixCount.incrementAndGet();
+ 				return 0;
+ 			}
+@@ -202,7 +217,7 @@ public class AudioSplitter {
+ 				component.offer(total);
+ 			}
+ 
+-			scheduler.submit(this, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++			resubmitIfStarted(this);
+ 			mixCount.incrementAndGet();
+ 			return 0;
+ 		}
+@@ -223,6 +238,9 @@ public class AudioSplitter {
+ 
+ 		@Override
+ 		public long perform() {
++			if (!started.get()) {
++				return -1;
++			}
+ 			// summarize all
+ 			boolean first = true;
+ 
+@@ -244,7 +262,7 @@ public class AudioSplitter {
+ 			}
+ 
+ 			if (first) {
+-				scheduler.submit(this, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++				resubmitIfStarted(this);
+ 				mixCount.incrementAndGet();
+ 				return 0;
+ 			}
+@@ -280,7 +298,7 @@ public class AudioSplitter {
+ 				component.offer(total);
+ 			}
+ 
+-			scheduler.submit(this, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++			resubmitIfStarted(this);
+ 			mixCount.incrementAndGet();
+ 			return 0;
+ 		}
+diff --git a/component/src/main/java/org/restcomm/media/core/component/oob/OOBSplitter.java b/component/src/main/java/org/restcomm/media/core/component/oob/OOBSplitter.java
+index 3f8a9b12f..eae178022 100644
+--- a/component/src/main/java/org/restcomm/media/core/component/oob/OOBSplitter.java
++++ b/component/src/main/java/org/restcomm/media/core/component/oob/OOBSplitter.java
+@@ -88,16 +88,30 @@ public class OOBSplitter {
+ 	}
+ 
+ 	public void start() {
+-		mixCount = 0;
+-		started.set(true);
+-		scheduler.submit(insideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
+-		scheduler.submit(outsideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++		synchronized (started) {
++			if (!started.get()) {
++				mixCount = 0;
++				started.set(true);
++				scheduler.submit(insideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++				scheduler.submit(outsideMixer, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++			}
++		}
+ 	}
+ 
+ 	public void stop() {
+-		started.set(false);
+-		insideMixer.cancel();
+-		outsideMixer.cancel();
++		synchronized (started) {
++			started.set(false);
++			insideMixer.cancel();
++			outsideMixer.cancel();
++		}
++	}
++
++	private void resubmitIfStarted(Task task) {
++		synchronized (started) {
++			if (started.get()) {
++				scheduler.submit(task, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++			}
++		}
+ 	}
+ 
+ 	private class InsideMixTask extends Task {
+@@ -113,6 +127,9 @@ public class OOBSplitter {
+ 
+ 		@Override
+ 		public long perform() {
++			if (!started.get()) {
++				return -1;
++			}
+ 		    Frame current = null;
+ 
+ 		    // summarize all
+@@ -127,7 +144,7 @@ public class OOBSplitter {
+ 			}
+ 
+ 			if (current == null) {
+-				scheduler.submit(this, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++				resubmitIfStarted(this);
+ 				mixCount++;
+ 				return 0;
+ 			}
+@@ -143,7 +160,7 @@ public class OOBSplitter {
+ 				}
+ 			}
+ 
+-			scheduler.submit(this, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++			resubmitIfStarted(this);
+ 			mixCount++;
+ 			return 0;
+ 		}
+@@ -162,6 +179,9 @@ public class OOBSplitter {
+ 
+ 		@Override
+ 		public long perform() {
++			if (!started.get()) {
++				return -1;
++			}
+ 		    Frame current = null;
+ 		    
+ 			// summarize all
+@@ -176,7 +196,7 @@ public class OOBSplitter {
+ 			}
+ 
+ 			if (current == null) {
+-				scheduler.submit(this, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++				resubmitIfStarted(this);
+ 				mixCount++;
+ 				return 0;
+ 			}
+@@ -192,7 +212,7 @@ public class OOBSplitter {
+ 				}
+ 			}
+ 
+-			scheduler.submit(this, PriorityQueueScheduler.MIXER_MIX_QUEUE);
++			resubmitIfStarted(this);
+ 			mixCount++;
+ 			return 0;
+ 		}
