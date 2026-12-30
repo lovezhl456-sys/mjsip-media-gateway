@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="568" viewBox="0 0 960 568" role="img" aria-labelledby="parallel-title parallel-desc">
+  <title id="parallel-title">上行音频的多路并行调用链</title>
+  <desc id="parallel-desc">回声过滤后的音频按用途送往 VAD、Fish ATD、主 ASR、短段 ASR 和声纹比对。两路 ASR 均可直接回传，主稿另供 TEN，短稿和声纹另供受话人规则。Java 对齐异步结果，复核句末和打断。虚线标示可选路径。</desc>
+  <defs>
+    <style>
+      svg { --paper:#f5f6fa; --card:#fff; --ink:#1b2438; --muted:#47566e; --line:#ccd4e3; --wire:#65738c; --accent:#4f4fc9; --tint:#ebedff; --teal:#007465; --mint:#e7f7f3 }
+      @media (prefers-color-scheme:dark) {
+        svg { --paper:#101522; --card:#1c2335; --ink:#f3f5fc; --muted:#c3cde1; --line:#414f6a; --wire:#a0acc4; --accent:#b5b6ff; --tint:#292e53; --teal:#52dfc1; --mint:#143a3b }
+      }
+      text { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; fill:var(--ink) }
+      .paper { fill:var(--paper) }
+      .card { fill:var(--card); stroke:var(--line); stroke-width:1.5 }
+      .control { fill:var(--tint); stroke:var(--accent); stroke-width:1.8 }
+      .h { font-size:22px; font-weight:650 }
+      .s { font-size:17px; fill:var(--muted) }
+      .label { font-size:16px; fill:var(--muted); font-weight:550 }
+      .key { fill:var(--accent); font-weight:650 }
+      .icon { stroke:var(--accent); fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round }
+      .link { stroke:var(--wire); stroke-width:1.8; fill:none; marker-end:url(#end) }
+      .hint { fill:var(--mint); stroke:var(--teal); stroke-width:1.6; stroke-dasharray:6 4 }
+      .optional { stroke:var(--teal); stroke-dasharray:5 4; marker-end:url(#opt) }
+      .green { fill:var(--teal) }
+      .rule { stroke:var(--line); stroke-width:1.5 }
+    </style>
+    <marker id="end" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" refX="9" refY="5" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="var(--wire)"/>
+    </marker>
+    <marker id="opt" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" refX="9" refY="5" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="var(--teal)"/>
+    </marker>
+  </defs>
+  <rect class="paper" width="960" height="568" rx="20"/>
+  <path d="M148 64L196 64" class="link optional"/>
+  <path d="M148 164L196 164" class="link"/>
+  <path d="M148 272L196 272" class="link"/>
+  <path d="M148 392L196 392" class="link"/>
+  <path d="M148 504L196 504" class="link optional"/>
+  <path d="M444 64L756 64" class="link optional"/>
+  <text x="600" y="53" class="label green" text-anchor="middle">起声与停声标记</text>
+  <path d="M444 164L756 164" class="link"/>
+  <text x="600" y="153" class="label" text-anchor="middle">声学标签与概率</text>
+  <path d="M444 244L756 244" class="link"/>
+  <text x="600" y="233" class="label" text-anchor="middle">部分稿与定稿</text>
+  <path d="M444 364L756 364" class="link"/>
+  <text x="600" y="353" class="label" text-anchor="middle">叫停或改口</text>
+  <path d="M444 304L500 304" class="link optional"/>
+  <path d="M700 304L756 304" class="link optional"/>
+  <path d="M444 424L500 424" class="link optional"/>
+  <path d="M700 424L756 424" class="link optional"/>
+  <path class="link optional" d="M444 504H592Q600 504 600 496V456"/>
+  <text x="524" y="492" class="label green" text-anchor="middle">声纹提示</text>
+  <g>
+  <rect x="24" y="24" width="120" height="520" rx="14" class="card"/>
+  <path class="icon" transform="translate(64 161)" d="M1 16v8m6-17v26m7-30v34m7-26v18m7-27v36m7-29v22m7-16v10"/>
+  <text x="84" y="244" class="h" text-anchor="middle">来电音频</text>
+  <text x="84" y="280" class="s" text-anchor="middle">回声过滤</text>
+  <text x="84" y="308" class="s" text-anchor="middle">20 ms / 帧</text>
+  <text x="84" y="336" class="s" text-anchor="middle">按需分流</text>
+  </g>
+  <g>
+  <rect x="200" y="24" width="240" height="80" rx="14" class="hint"/>
+  <text x="320" y="60" class="h green" text-anchor="middle">WebRTC VAD</text>
+  <text x="320" y="86" class="s" text-anchor="middle">8 kHz · 逐帧检测</text>
+  </g>
+  <g>
+  <rect x="200" y="124" width="240" height="80" rx="14" class="card"/>
+  <text x="320" y="160" class="h" text-anchor="middle">Fish ATD</text>
+  <text x="320" y="186" class="s" text-anchor="middle">320 ms / 拍 · 15 ms 前视</text>
+  </g>
+  <g>
+  <rect x="200" y="224" width="240" height="100" rx="14" class="card"/>
+  <text x="320" y="270" class="h" text-anchor="middle">主 ASR</text>
+  <text x="320" y="296" class="s" text-anchor="middle">Qwen3-ASR · 主窗口</text>
+  </g>
+  <g>
+  <rect x="200" y="344" width="240" height="100" rx="14" class="card"/>
+  <text x="320" y="390" class="h" text-anchor="middle">短段 ASR</text>
+  <text x="320" y="416" class="s" text-anchor="middle">SenseVoice · CPU 队列</text>
+  </g>
+  <g>
+  <rect x="200" y="464" width="240" height="80" rx="14" class="hint"/>
+  <text x="320" y="500" class="h green" text-anchor="middle">CAM++ 声纹比对</text>
+  <text x="320" y="526" class="s" text-anchor="middle">仅使用本通参考音频</text>
+  </g>
+  <g>
+  <rect x="504" y="276" width="192" height="56" rx="10" class="hint"/>
+  <text x="600" y="300" class="h green" text-anchor="middle">TEN Q4</text>
+  <text x="600" y="322" class="label" text-anchor="middle">复核中间稿是否说完</text>
+  </g>
+  <g>
+  <rect x="504" y="396" width="192" height="56" rx="10" class="hint"/>
+  <text x="600" y="420" class="h green" text-anchor="middle">受话人判断</text>
+  <text x="600" y="442" class="label" text-anchor="middle">结合原问和已播内容</text>
+  </g>
+  <g>
+  <rect x="760" y="24" width="176" height="520" rx="16" class="control"/>
+  <path d="M776 24H920Q936 24 936 40V96H760V40Q760 24 776 24Z" fill="#5051cc"/>
+  <text x="848" y="68" text-anchor="middle" style="fill:white;font-weight:650;font-size:22px">Java 通话循环</text>
+  <text x="848" y="140" class="h key" text-anchor="middle">证据对齐</text>
+  <text x="848" y="172" class="s" text-anchor="middle">话轮与采样位置</text>
+  <text x="848" y="198" class="s" text-anchor="middle">稿件与播放代次</text>
+  <path class="rule" d="M780 228h136"/>
+  <text x="848" y="272" class="h key" text-anchor="middle">用户说完了？</text>
+  <text x="848" y="304" class="s" text-anchor="middle">继续收音</text>
+  <text x="848" y="330" class="s" text-anchor="middle">或提交新问题</text>
+  <path class="rule" d="M780 362h136"/>
+  <text x="848" y="406" class="h key" text-anchor="middle">需要让话？</text>
+  <text x="848" y="438" class="s" text-anchor="middle">保留原答</text>
+  <text x="848" y="464" class="s" text-anchor="middle">暂缓投递</text>
+  <text x="848" y="490" class="s" text-anchor="middle">或撤销旧代次</text>
+  </g>
+</svg>

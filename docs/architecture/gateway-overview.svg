@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="480" viewBox="0 0 960 480" role="img" aria-labelledby="overview-title overview-desc">
+  <title id="overview-title">Java 语音中控的整体架构</title>
+  <desc id="overview-desc">SIP 终端或 FreeSWITCH 通过信令和双向媒体接入 Java。中控向识别、判轮、文字和语音合成服务发起请求，决定何时播放。MySQL 保存配置、用量与诊断，控制台只读查询。</desc>
+  <defs>
+    <style>
+      svg { --paper:#f5f6fa; --card:#fff; --ink:#1b2438; --muted:#47566e; --line:#ccd4e3; --wire:#65738c; --accent:#4f4fc9; --tint:#ebedff; --teal:#007465; --mint:#e7f7f3 }
+      @media (prefers-color-scheme:dark) {
+        svg { --paper:#101522; --card:#1c2335; --ink:#f3f5fc; --muted:#c3cde1; --line:#414f6a; --wire:#a0acc4; --accent:#b5b6ff; --tint:#292e53; --teal:#52dfc1; --mint:#143a3b }
+      }
+      text { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; fill:var(--ink) }
+      .paper { fill:var(--paper) }
+      .card { fill:var(--card); stroke:var(--line); stroke-width:1.5 }
+      .control { fill:var(--tint); stroke:var(--accent); stroke-width:1.8 }
+      .h { font-size:22px; font-weight:650 }
+      .s { font-size:17px; fill:var(--muted) }
+      .label { font-size:16px; fill:var(--muted); font-weight:550 }
+      .key { fill:var(--accent); font-weight:650 }
+      .icon { stroke:var(--accent); fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round }
+      .link { stroke:var(--wire); stroke-width:1.8; fill:none; marker-end:url(#end) }
+      .hint { fill:var(--mint); stroke:var(--teal); stroke-width:1.6; stroke-dasharray:6 4 }
+      .optional { stroke:var(--teal); stroke-dasharray:5 4; marker-end:url(#opt) }
+      .green { fill:var(--teal) }
+      .rule { stroke:var(--line); stroke-width:1.5 }
+    </style>
+    <marker id="end" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" refX="9" refY="5" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="var(--wire)"/>
+    </marker>
+    <marker id="opt" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" refX="9" refY="5" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="var(--teal)"/>
+    </marker>
+  </defs>
+  <rect class="paper" width="960" height="480" rx="20"/>
+  <path d="M588 72L692 72" class="link"/>
+  <path d="M692 104L588 104" class="link"/>
+  <text x="640" y="63" class="label" text-anchor="middle">上行音频</text>
+  <text x="640" y="127" class="label" text-anchor="middle">转写与标签</text>
+  <path d="M588 224L692 224" class="link"/>
+  <path d="M692 256L588 256" class="link"/>
+  <text x="640" y="215" class="label" text-anchor="middle">文本请求</text>
+  <text x="640" y="279" class="label" text-anchor="middle">文字分句</text>
+  <path d="M588 376L692 376" class="link"/>
+  <path d="M692 408L588 408" class="link"/>
+  <text x="640" y="367" class="label" text-anchor="middle">合成文本</text>
+  <text x="640" y="431" class="label" text-anchor="middle">语音片段</text>
+  <path d="M268 72L372 72" class="link" marker-start="url(#end)"/>
+  <text x="320" y="63" class="label" text-anchor="middle">SIP</text>
+  <path d="M268 104L372 104" class="link" marker-start="url(#end)"/>
+  <text x="320" y="128" class="label" text-anchor="middle">RTP / RTCP</text>
+  <path d="M372 240L268 240" class="link"/>
+  <text x="320" y="229" class="label" text-anchor="middle">诊断事件</text>
+  <path d="M268 392L372 392" class="link" marker-start="url(#end)"/>
+  <text x="320" y="381" class="label" text-anchor="middle">JDBC</text>
+  <g>
+  <rect x="24" y="24" width="240" height="128" rx="14" class="card"/>
+  <path class="icon" transform="translate(44 45)" d="M4 2h5l2 6-3 3q2 5 6 6l3-3 6 2v5q0 3-5 2Q4 20 2 6Q1 2 4 2Z"/>
+  <text x="82" y="66" class="h" text-anchor="start">电话入口</text>
+  <text x="44" y="102" class="s" text-anchor="start">SIP 终端或 FreeSWITCH</text>
+  <text x="44" y="129" class="s" text-anchor="start">G.711 · PCMA / PCMU</text>
+  </g>
+  <g>
+  <rect x="24" y="176" width="240" height="128" rx="14" class="card"/>
+  <path class="icon" transform="translate(44 197)" d="M2 3h22v15H2zM6 13l4-4 4 3 5-6M13 18v4m-6 0h12"/>
+  <text x="82" y="218" class="h" text-anchor="start">诊断控制台</text>
+  <text x="44" y="254" class="s" text-anchor="start">通话记录与分段耗时</text>
+  <text x="44" y="281" class="s" text-anchor="start">只读接口 · 可选部署</text>
+  </g>
+  <g>
+  <rect x="24" y="328" width="240" height="128" rx="14" class="card"/>
+  <path class="icon" transform="translate(44 349)" d="M3 6a10 4 0 1 0 20 0a10 4 0 1 0-20 0v13a10 4 0 0 0 20 0V6M3 12a10 4 0 0 0 20 0"/>
+  <text x="82" y="370" class="h" text-anchor="start">MySQL 专库</text>
+  <text x="44" y="406" class="s" text-anchor="start">模型配置与用量账本</text>
+  <text x="44" y="433" class="s" text-anchor="start">诊断历史单独存表</text>
+  </g>
+  <g>
+  <rect x="696" y="24" width="240" height="128" rx="14" class="card"/>
+  <path class="icon" transform="translate(716 45)" d="M2 10v6m5-11v16m6-19v22m6-17v12m5-10v6"/>
+  <text x="754" y="66" class="h" text-anchor="start">语音识别与判轮</text>
+  <text x="716" y="102" class="s" text-anchor="start">主 ASR · 短段 ASR</text>
+  <text x="716" y="129" class="s" text-anchor="start">Fish ATD · 本机推理</text>
+  </g>
+  <g>
+  <rect x="696" y="176" width="240" height="128" rx="14" class="card"/>
+  <path class="icon" transform="translate(716 197)" d="M3 2h20v16H10l-6 5v-5H3zM8 8h10M8 13h6"/>
+  <text x="754" y="218" class="h" text-anchor="start">文字模型</text>
+  <text x="716" y="254" class="s" text-anchor="start">接收问题与必要上下文</text>
+  <text x="716" y="281" class="s" text-anchor="start">流式返回候选回答</text>
+  </g>
+  <g>
+  <rect x="696" y="328" width="240" height="128" rx="14" class="card"/>
+  <path class="icon" transform="translate(716 349)" d="M2 10h5l6-6v18l-6-6H2ZM17 9q4 4 0 8M20 5q8 8 0 16"/>
+  <text x="754" y="370" class="h" text-anchor="start">语音合成</text>
+  <text x="716" y="406" class="s" text-anchor="start">Kokoro · 本机推理</text>
+  <text x="716" y="433" class="s" text-anchor="start">24 kHz · PCM16</text>
+  </g>
+  <g>
+  <rect x="376" y="24" width="208" height="432" rx="16" class="control"/>
+  <path d="M392 24H568Q584 24 584 40V96H376V40Q376 24 392 24Z" fill="#5051cc"/>
+  <text x="480" y="68" text-anchor="middle" style="fill:white;font-weight:650;font-size:24px">Java 语音中控</text>
+  <text x="480" y="134" class="h key" text-anchor="middle">接入与媒体</text>
+  <text x="480" y="162" class="s" text-anchor="middle">MjSIP · Media Core</text>
+  <path class="rule" d="M396 188h168"/>
+  <text x="480" y="224" class="h key" text-anchor="middle">通话控制</text>
+  <text x="480" y="252" class="s" text-anchor="middle">采样对齐 · 话轮判断</text>
+  <text x="480" y="278" class="s" text-anchor="middle">打断 · 撤销旧回答</text>
+  <path class="rule" d="M396 304h168"/>
+  <text x="480" y="342" class="h key" text-anchor="middle">应答与播放</text>
+  <text x="480" y="370" class="s" text-anchor="middle">模型调用 · 预算预占</text>
+  <text x="480" y="396" class="s" text-anchor="middle">分句授权 · 媒体回执</text>
+  <text x="480" y="425" class="s" text-anchor="middle">历史与资源回收</text>
+  </g>
+</svg>

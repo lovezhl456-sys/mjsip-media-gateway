@@ -1,52 +1,153 @@
-# MjSIP × RestComm Media Core 语音网关
+# 语音中控 · MjSIP Media Gateway
 
-[技术文档](docs/README.md) · [Java 语音中控与 Fish ATD 架构图](docs/architecture/README.md) · [接口协议](docs/atd-cascade.md) · [部署与配置](docs/deployment/README.md)
+**把 SIP 来电接到语音 AI，用 Java 控制何时回答、何时让话。** 这个 Java 21 / Spring Boot 网关支持 SIP 软电话直连和 FreeSWITCH 转接。
 
-Spring Boot Java 21 应用。MjSIP 接收 FreeSWITCH 的 SIP/UDP 信令，RestComm Media Core 管理 RTP/RTCP 音频、PCMU/PCMA、抖动缓冲和事件型 DTMF。服务可把每通电话接入分别调用的 ASR 与 TTS，或接入端到端语音模型。
+用户说“我想改到周五……下午三点”时，中控可以先准备回答，听到补充内容后撤回旧稿。播报中听到“等一下”时，可以先暂停，确认用户要改口后再清掉旧回答。
 
-[本机双入口与呼叫控制实验](docs/direct-local.md)支持浏览器 WebRTC 和 SIP 电话共用会话与媒体资源。默认关闭，启用方式、分机登记、转接、录音与回退见专项说明。
+[整体架构](#整体架构) · [多路并行调用链](#多路并行调用链) · [核心功能](#核心功能) · [部署方式](#部署方式) · [交互预览](#交互预览) · [下载版本](https://github.com/lovezhl456-sys/mjsip-media-gateway/releases/latest)
 
-## 公开发行版
+## 整体架构
 
-[发布记录与源码下载](https://github.com/lovezhl456-sys/mjsip-media-gateway/releases) · [Voice Trace SDK v0.1.2](https://github.com/lovezhl456-sys/voice-trace-sdk/tree/v0.1.2) · [验证指南](docs/verification/README.md) · [发布与反馈](CONTRIBUTING.md)
+下图以 **9989 分机的语音对话** 为例。MjSIP 处理接听和挂断，RestComm Media Core 收发音频。模型返回识别稿、判断或声音，Java 决定哪个回答可以播、何时停止，以及哪些已发分句进入下一轮对话。
 
-此仓库按版本同步经过验证的源码。需要复现特定版本时，请下载对应的 Release 或签出其标签。Maven 的 `0.1.0-SNAPSHOT` 是工程内部构建版本，Git 标签用于识别每次公开发布。
+![整体架构。SIP 终端或 FreeSWITCH 接入 Java 中控，中控调用本机语音服务和文字模型，独立读写 MySQL 并向控制台提供诊断事件。](docs/architecture/gateway-overview.svg)
 
-- **最小运行路径**在本地启动 Java 网关，使用默认的 `external` 模式。基础构建和回环测试无需云服务密钥。
-- **本地语音对话**需要额外准备 [Fish ATD 与语音推理服务](inference/README.md)、[MySQL 专库](deploy/mysql/README.md)和文字模型出口。TEN Q4、WebRTC VAD 与说话人识别均为选配，参见[部署说明](docs/deployment/README.md)。
-- **通话诊断界面**随 [console](console/) 源码发布。按[诊断站点部署](docs/deployment/diagnostics.md)配置站点，可查看部署指南与系统架构。文档中的回环地址都指向读者本机。日常 9989 的受管安装示例需要额外的模型网关服务，独立部署使用本仓库提供的入口。
+- **电话侧**按 20 ms 一帧收发 G.711 音频。下行播放期间，上行仍持续收音。
+- **模型侧**在本机执行语音识别、判轮和合成。此路径调用外部文字模型时，只提供所需文字与上下文。端到端实时语音模式有独立的数据路径。
+- **回执侧**区分“已生成”“已发出”和“对端听到了”。完整发出的分句才进入助手历史，接听端的实际听感还要用接收侧证据确认。
 
-## 构建与启动
+[架构详解](docs/architecture/README.md) · [Java 组件与替换边界](docs/architecture/java-control.md) · [信令与媒体协议](CONTRACT.md)
 
-先按[依赖清单和干净检出构建](docs/deployment/reproduce.md)准备 JDK 21、Maven 3.9、Voice Trace SDK 和固定版本的媒体源码。在独立构建目录执行 `clean`，避免清理部署制品。首次运行时在空白父目录准备三个同级工程。若使用已有源码，请直接核对相应版本。
+## 多路并行调用链
+
+**中控收到一路结果就复核一次，无需等齐所有模型。** 主语音识别（ASR）听完整问题，短段 ASR 尽早识别“停一下”或“我说错了”。Fish ATD 通过声音判断用户是接近句末、继续说话，还是准备插话。图中绿色虚线表示选配路径。
+
+![并行调用链。主 ASR、短段 ASR 和 Fish ATD 各自返回 Java。WebRTC VAD 标注起停，TEN 复核中间稿，CAM++ 为受话人判断提供声纹线索。](docs/architecture/parallel-turns.svg)
+
+| 要做的决定 | 依据 | 中控如何处理 |
+| --- | --- | --- |
+| 用户说完了吗？ | 主识别稿的末音覆盖、Fish ATD 的声学事件、近端是否又起声 | 允许先起草。续说时修订同一问题，旧稿和未获准的音频失效。 |
+| 要不要马上停播？ | 短段 ASR、持续近端发声、近期判轮结果和当前播放进度 | 证据不足时可暂缓投递，保留队列。确认打断后取消旧生成，丢弃迟到的旧音频。 |
+| 是在跟 AI 说话吗？ | 短稿、原问题、已播内容及可用的 CAM++ 同通声纹 | 识别附和与现场旁话。声纹不确定时保留未知状态，不能据此拒绝客户或验证身份。 |
+
+主 ASR 和语音合成（TTS）共用设备队列，短段 ASR 有独立 CPU 线程。Java 按通话逐条核对回调，丢弃过期稿件和已撤销回答的音频。
+
+WebRTC VAD 标记起声和停声。TEN Q4 默认关闭，在 `guard` 模式下只有及时返回、仍匹配当前稿件的 `unfinished` 才会触发一次额外等待，最多 320 ms。
+
+[判轮与转写](docs/architecture/turns.md) · [打断与恢复](docs/architecture/playback.md) · [VAD、CAM++ 与受话人](docs/deployment/caller-evidence.md) · [TEN Q4](docs/deployment/ten-turn.md)
+
+## 核心功能
+
+| 能力 | 可以做什么 | 接入与实现 |
+| --- | --- | --- |
+| 电话接入 | 从 SIP 终端或 FreeSWITCH 接听来电，协商 PCMA / PCMU，接收 DTMF 按键 | [拨号计划示例](examples/freeswitch/dialplan-speech-gateway.xml) |
+| 语音与业务接入 | 由应用直接收发 PCM，接已有 ASR / TTS 和业务接口，或走双向实时语音模型 | [媒体与业务接口](CONTRACT.md) |
+| 多轮对话 | 区分续说、附和、改口和叫停，结合已播内容处理下一问 | [上下文与回答](docs/architecture/replies.md) |
+| 降低首声等待 | 按策略预连接、提前起草、预合成首段，在正文迟到时单独准备承接语 | [体验策略](docs/deployment/experience.md) |
+| 通话诊断 | 按轮次查看识别、判轮、模型、合成与发送时间，定位慢回答和误打断 | [诊断控制台](docs/deployment/diagnostics.md) · [Voice Trace SDK](https://github.com/lovezhl456-sys/voice-trace-sdk) |
+| 故障处理与计量 | 双路模式下 Fish 退出后可继续独立识别。外部文字请求预占预算，按回执清算 | [故障与释放](docs/architecture/atd-failures.md) · [用量账本](deploy/mysql/README.md) |
+
+## 部署方式
+
+| 你的目标 | 运行条件 | 建议从这里开始 |
+| --- | --- | --- |
+| 先看架构和调用时序 | Python 3 和桌面浏览器 | [交互预览](#交互预览)，无需启动电话服务 |
+| 验证 SIP 和双向音频 | JDK 21、Maven 3.9、Python 3，无需云端密钥 | [构建与启动](#构建与启动)，运行合成回环 |
+| 接自己的语音应用 | 基础网关 + WebSocket 客户端，或配置级联与实时模型 | [基础网关](#基础网关) · [接口协议](CONTRACT.md) |
+| 跑图中的 9989 对话 | Java 中控、MySQL 8.4、本机推理环境与模型权重、文字模型出口 | [完整语音对话](#完整语音对话) |
+| 接已有电话系统 | 已运行的网关和 FreeSWITCH 测试分机 | [拨号计划](examples/freeswitch/dialplan-speech-gateway.xml) · [接入速查](#接入与运维速查) |
+
+### 交互预览
+
+在空目录克隆源码。只想看界面时，启动下面的本机静态服务即可。
 
 ```bash
 git clone https://github.com/lovezhl456-sys/mjsip-media-gateway.git
-git clone --branch v0.1.2 --depth 1 https://github.com/lovezhl456-sys/voice-trace-sdk.git
-git clone https://github.com/RestComm/media-core.git
-git -C media-core checkout --detach 07b8703343708599f60af66bae62aded77ee81b5
 cd mjsip-media-gateway
+python3 -m http.server 8765 --bind 127.0.0.1 --directory console
 ```
 
-在中控仓库根目录执行以下命令。
+打开 [系统架构](http://127.0.0.1:8765/#architecture) 或 [部署指南](http://127.0.0.1:8765/#deployment)。试试[短段识别与主动打断](http://127.0.0.1:8765/#architecture/parallel/short?scene=interrupt)，点击组件查看输入、失效条件和源码。预览仅覆盖静态指南，实时状态和通话历史需要[单独部署诊断服务](docs/deployment/diagnostics.md)。按 `Ctrl+C` 结束预览。
+
+## 构建与启动
+
+若跳过预览，请先执行上面的 `git clone` 和 `cd` 两行。以下命令在 `mjsip-media-gateway` 根目录执行。使用 Bash、Git、tar、JDK 21 和 Maven 3.9。首次构建需要联网下载依赖。请使用独立的源码目录，`clean` 会删除该目录下的构建产物。
 
 ```bash
-export MEDIA_CORE_SOURCE="${MEDIA_CORE_SOURCE:-$PWD/../media-core}"
-export MAVEN_REPO_LOCAL="${MAVEN_REPO_LOCAL:-$PWD/.m2/repository}"
+git clone --branch v0.1.2 --depth 1 https://github.com/lovezhl456-sys/voice-trace-sdk.git ../voice-trace-sdk
+git clone https://github.com/RestComm/media-core.git ../media-core
+git -C ../media-core checkout --detach 07b8703343708599f60af66bae62aded77ee81b5
+
+source scripts/toolchain.sh
+export MAVEN_REPO_LOCAL="$PWD/.m2/repository"
+export MEDIA_CORE_SOURCE="$PWD/../media-core"
 ./scripts/bootstrap-mjsip.sh
-bash -c 'source scripts/toolchain.sh && exec ./scripts/bootstrap-media-core.sh'
-bash -c 'source scripts/toolchain.sh && bash ../voice-trace-sdk/build.sh "$MAVEN_REPO_LOCAL"'
+./scripts/bootstrap-media-core.sh
+bash ../voice-trace-sdk/build.sh "$MAVEN_REPO_LOCAL"
 ./scripts/mvnw clean verify
-bash -c 'source scripts/toolchain.sh && exec java -jar target/mjsip-media-gateway-0.1.0-SNAPSHOT.jar'
 ```
 
-Media Core 源提交为 `07b8703343708599f60af66bae62aded77ee81b5`，默认读取相邻的干净 `../media-core`。bootstrap 在临时导出的源码上应用兼容补丁，安装 RTP 和 G.711 模块到项目的 `.m2/repository`。MjSIP 从其公开源码提交 `1d69f38e00b486411108700dcc96716fd4ff35ca` 构建 `org.mjsip:mjsip-sip:2.0.6-SNAPSHOT`。[MjSIP 上游](https://github.com/haumacher/mjSIP/tree/1d69f38e00b486411108700dcc96716fd4ff35ca)
+生成的 JAR 位于 `target/mjsip-media-gateway-0.1.0-SNAPSHOT.jar`。脚本在临时目录为固定版本的 Media Core 应用补丁。即使关闭运行时追踪，编译仍需 Voice Trace SDK。已有依赖时见[离线构建与制品核验](docs/deployment/reproduce.md)。
 
-`curl --fail http://127.0.0.1:8088/healthz` 检查 SIP、建呼服务和媒体就绪状态，`/actuator/health/readiness` 使用相同检查。共享 UDP 调度器停止、任一 UDP selector 连续 2 秒未完成轮询，或所有媒体分片失去就绪时，就绪检查返回 503。新建 SIP／REST 会话会拒绝不可用的 UDP 传输。通过 `udpTransport` 和 `speech.gateway.media.udp.ready` 查看共享传输状态。`/actuator/health/liveness` 仍单独报告应用存活状态。`/healthz` 同时报告当前可用媒体名额和是否接受新呼叫，正常满载保留 HTTP 200。启用云模式时，健康检查仍以本地网关为范围。默认 SIP/UDP 为 `127.0.0.1:5070`，RTP/RTCP 使用 `40000–40199`。
+**第一次建议先跑本机回环。** 保持在同一终端，执行 `bash tests/media/run.sh`。脚本在备用端口启动网关和模拟语音服务，发起 SIP 呼叫、交换真实 RTP 包并检查下行和挂断回收。出现 `PASS` 且脚本正常退出，表示相应回环场景通过。测试使用合成音频，不需要 FreeSWITCH 或真实模型。
 
-## 9904 和 9900 来电降噪
+### 基础网关
 
-上行降噪默认关闭。macOS arm64 可用 `./scripts/build-uplink-denoise.sh` 独立构建动态库。只有显式开启的路由使用降噪，加载或处理失败时本通回到原声。见[部署、采音、Live 文字委派与回退](docs/deployment/optional-media.md)和[直连回归入口](docs/verification/README.md#可选媒体与直连验证)。
+在同一终端启动 Java 进程。
+
+```bash
+java -jar target/mjsip-media-gateway-0.1.0-SNAPSHOT.jar
+```
+
+另开终端执行 `curl -fsS http://127.0.0.1:8088/healthz`。默认 SIP 监听 `127.0.0.1:5070`，RTP/RTCP 使用 `40000–40199`。默认 `SPEECH_MODE=external` 由你的应用通过 [WebSocket](CONTRACT.md) 收发音频。单独启动这个 JAR 不会自动接通 AI 对话。
+
+### 完整语音对话
+
+以下是 **Java 控制的 9989 独立部署**。当前仓库的本机推理脚本面向 Apple Silicon 和 Metal。请先核对 [Fish 工程、Python 环境和权重清单](inference/README.md)。仓库不包含外部 Fish 工程、模型权重、已配置的数据库或模型凭据。
+
+1. 依照 [MySQL 专库说明](deploy/mysql/README.md) 和 [Java 控制部署](docs/deployment/java-control.md) 准备模型配置、预算与文字出口。数据库和模型凭据仅在需要它们的进程中注入。
+2. 在两个推理终端分别导出环境变量 `FISH_ROOT`，指向含 `local_mac` 和 `realtime` 的 Fish 工程。在仓库根目录分别启动判轮和声音服务。
+
+```bash
+# 终端 A · Fish ATD
+bash inference/detector.sh --port 19300 --bits 8
+```
+
+```bash
+# 终端 B · 主识别、短段识别和语音合成
+bash inference/serve.sh --port 19372
+```
+
+3. 在 Java 终端加载配置好的数据库连接与模型凭据。此例使用 `experience` 体验策略和 `dual` 双路判轮。
+
+```bash
+export ATD_GATEWAY_JAR="$PWD/target/mjsip-media-gateway-0.1.0-SNAPSHOT.jar"
+export ATD_TURN_POLICY=experience
+export MJSIP_ATD_TURN_MODE=dual
+bash deploy/java-atd.sh
+```
+
+4. 分别检查判轮、声音服务与中控。文字请求可能产生费用。用本机 SIP 客户端拨打 `sip:9989@127.0.0.1:15089`。听到回答后尝试打断，再挂断并检查 `/v1/sessions` 是否清空。
+
+```bash
+curl -fsS http://127.0.0.1:19300/health
+curl -fsS http://127.0.0.1:19372/health
+curl -fsS http://127.0.0.1:19792/healthz
+curl -fsS http://127.0.0.1:19792/v1/sessions
+```
+
+启动脚本将 `9989` 单独路由到 `atd-cascade`，保持全局 `SPEECH_MODE=external`。该入口默认使用 `46200–46219` 收发 RTP/RTCP。VAD、声纹、受话人、TEN 和本机承接语分别配置。健康检查说明进程就绪，整通对话还要按[电话验证指南](docs/verification/README.md)核对。
+
+## 公开发行版
+
+[版本记录](https://github.com/lovezhl456-sys/mjsip-media-gateway/releases) · [文档目录](docs/README.md) · [部署与配置](docs/deployment/README.md) · [ATD 接口协议](docs/atd-cascade.md) · [贡献与反馈](CONTRIBUTING.md)
+
+按 Git 标签复现发布版本。Maven 的 `0.1.0-SNAPSHOT` 为内部构建版本。需要浏览器 WebRTC 和 SIP 共用媒体资源时，参见默认关闭的[本机双入口与呼叫控制实验](docs/direct-local.md)。
+
+## 接入与运维速查
+
+<details>
+<summary>语音接入模式、业务接口与模型配置</summary>
 
 ## 语音接入
 
@@ -89,6 +190,28 @@ SPEECH_MODE=moss-realtime HTTP_PORT=8089 SIP_PORT=5071 RTP_MIN_PORT=40200 RTP_MA
 
 在 FreeSWITCH 测试 context 将测试分机桥接至 `127.0.0.1:5071`。接通后由来电方开口，验证连续两轮以及播报期间插话。先验收一通，再验收账号额度内的三通并发，记录首个可听回复和旧播报停止的时间。回切时先恢复测试分机原路由，再等 `/v1/sessions` 为空后停止试点实例。每通连接计入 MOSS 的会话额度和用量。 [MOSS 模型限额和计费](https://platform.moss.cn/docs/models/moss-live/)
 
+</details>
+
+<details>
+<summary>FreeSWITCH 接入、桥接和 NAT 边界</summary>
+
+## FreeSWITCH 接入
+
+在测试 context 引用 [dialplan XML](examples/freeswitch/dialplan-speech-gateway.xml)，通过 `fs_cli -x reloadxml` 重载，拨 `9900`。XML 同机默认桥接至 `127.0.0.1:5070`，跨主机时改为网关可达地址。SIP 与 RTP 的监听地址通过 `SIP_BIND_IP`、`RTP_BIND_IP` 配置，Contact 和 SDP 对外地址通过 `SIP_ADVERTISE_IP`、`RTP_ADVERTISE_IP` 配置。
+
+示例只在网关侧 B 腿调整 FreeSWITCH 的 RTP 处理。`rtp_manual_rtp_bugs=IGNORE_MARK_BIT` 和 `rtp_autoflush_during_bridge=false` 减少短回复起声时清掉的音频。应答时执行 `jitterbuffer pause`，使 FreeSWITCH 1.11.3 在合成本地舒适噪声后仍可转发随后到达的同时间戳语音。网关侧链路需要启用 FreeSWITCH 抖动缓冲时，移除示例的 `execute_on_answer_speech_gateway` 并重新验收该链路。
+
+两腿使用同一种 G.711 编码时，可在该路由启用示例里的 `proxy_media=true`，并将网关设为 `RTP_IDLE_KEEPALIVE=true`。RTP 代理直接传递媒体包。SIP ACK 后，下行每空闲约 250 毫秒，网关发送一帧 20 毫秒静音，使代理在主叫挂断时及时退出媒体读取。该网关选项默认关闭。需要 FreeSWITCH 转码、录音或注入保持音乐时，使用正常媒体模式。
+
+当前为受信内网单路 IPv4 RTP/AVP，20 ms PCMU/PCMA，带外 DTMF 协商 `telephone-event`，RTCP 用 RTP+1。MjSIP 处理事务、应答重传、ACK、应答前 CANCEL 和 BYE。当前中途变更媒体的 re-INVITE 返回 488，保留已有对话。需要认证、TLS、SRTP、IPv6 或 NAT 时，按目标部署另接可信信令/媒体边界。
+
+SIP 通话接通后，持续 `RTP_TIMEOUT_SECONDS`（默认 30 秒）未收到 RTP 包时，网关会结束通话并回收资源。携带静音音频的 RTP 包也算活动。对手工创建的 RTP 会话仍通过 REST 关闭。
+
+</details>
+
+<details>
+<summary>SIP 建呼容量、就绪检查与资源回收</summary>
+
 ## SIP 建呼容量
 
 SIP 和 REST 共用 RTP/RTCP 端口对配额。默认端口池 40000–40199 提供 100 个名额。媒体回收完成后归还名额，模型和 Agent 继续在独立工作池清理。确认媒体已关闭、回调已退出后，业务清理调用结束即释放会话 ID 和 Call-ID。业务清理异常仍计入 `speech.gateway.cleanup.failed`，媒体关闭失败则保留相关名额。网关同时限制保留的会话记录数，默认上限为 200。配额或队列已满时返回 503。单个 SIP/UDP socket 接收入站报文并按 Call-ID 分发。每个信令分片拥有独立的 MjSIP 事务、对话和定时器，同一通话的请求、重传和响应在同一线程处理。媒体和语音后端初始化由独立建呼池执行，ACK 通知由每通电话的媒体回调线程处理。
@@ -107,17 +230,21 @@ SIP UDP 监听失败时，就绪状态降级，独立任务按原绑定地址和
 
 使用含 Media Core 分片的 JAR 时，可运行 `tests/media/run-sip-rtp-concurrency.sh 1800 4`。探针通过回环 SIP 建立 50 路双向 G.711 长通话，每秒发起 20 次短呼叫，并验证慢建呼及混音停顿的影响范围。四个媒体分片使用 JVM 可见至少 8 个 CPU，实验端口见探针源码。
 
-## FreeSWITCH 接入
+`curl --fail http://127.0.0.1:8088/healthz` 检查 SIP、建呼服务和媒体就绪状态，`/actuator/health/readiness` 使用相同检查。共享 UDP 调度器停止、任一 UDP selector 连续 2 秒未完成轮询，或所有媒体分片失去就绪时，就绪检查返回 503。新建 SIP／REST 会话会拒绝不可用的 UDP 传输。通过 `udpTransport` 和 `speech.gateway.media.udp.ready` 查看共享传输状态。`/actuator/health/liveness` 仍单独报告应用存活状态。`/healthz` 同时报告当前可用媒体名额和是否接受新呼叫，正常满载保留 HTTP 200。启用云模式时，健康检查仍以本地网关为范围。默认 SIP/UDP 为 `127.0.0.1:5070`，RTP/RTCP 使用 `40000–40199`。
 
-在测试 context 引用 [dialplan XML](examples/freeswitch/dialplan-speech-gateway.xml)，通过 `fs_cli -x reloadxml` 重载，拨 `9900`。XML 同机默认桥接至 `127.0.0.1:5070`，跨主机时改为网关可达地址。SIP 与 RTP 的监听地址通过 `SIP_BIND_IP`、`RTP_BIND_IP` 配置，Contact 和 SDP 对外地址通过 `SIP_ADVERTISE_IP`、`RTP_ADVERTISE_IP` 配置。
+</details>
 
-示例只在网关侧 B 腿调整 FreeSWITCH 的 RTP 处理。`rtp_manual_rtp_bugs=IGNORE_MARK_BIT` 和 `rtp_autoflush_during_bridge=false` 减少短回复起声时清掉的音频。应答时执行 `jitterbuffer pause`，使 FreeSWITCH 1.11.3 在合成本地舒适噪声后仍可转发随后到达的同时间戳语音。网关侧链路需要启用 FreeSWITCH 抖动缓冲时，移除示例的 `execute_on_answer_speech_gateway` 并重新验收该链路。
+<details>
+<summary>9904 和 9900 来电降噪</summary>
 
-两腿使用同一种 G.711 编码时，可在该路由启用示例里的 `proxy_media=true`，并将网关设为 `RTP_IDLE_KEEPALIVE=true`。RTP 代理直接传递媒体包。SIP ACK 后，下行每空闲约 250 毫秒，网关发送一帧 20 毫秒静音，使代理在主叫挂断时及时退出媒体读取。该网关选项默认关闭。需要 FreeSWITCH 转码、录音或注入保持音乐时，使用正常媒体模式。
+## 9904 和 9900 来电降噪
 
-当前为受信内网单路 IPv4 RTP/AVP，20 ms PCMU/PCMA，带外 DTMF 协商 `telephone-event`，RTCP 用 RTP+1。MjSIP 处理事务、应答重传、ACK、应答前 CANCEL 和 BYE。当前中途变更媒体的 re-INVITE 返回 488，保留已有对话。需要认证、TLS、SRTP、IPv6 或 NAT 时，按目标部署另接可信信令/媒体边界。
+上行降噪默认关闭。macOS arm64 可用 `./scripts/build-uplink-denoise.sh` 独立构建动态库。只有显式开启的路由使用降噪，加载或处理失败时本通回到原声。见[部署、采音、Live 文字委派与回退](docs/deployment/optional-media.md)和[直连回归入口](docs/verification/README.md#可选媒体与直连验证)。
 
-SIP 通话接通后，持续 `RTP_TIMEOUT_SECONDS`（默认 30 秒）未收到 RTP 包时，网关会结束通话并回收资源。携带静音音频的 RTP 包也算活动。对手工创建的 RTP 会话仍通过 REST 关闭。
+</details>
+
+<details>
+<summary>SIP、RTP、FreeSWITCH 与实时语音回归测试</summary>
 
 ## 回归测试
 
@@ -145,8 +272,12 @@ tests/freeswitch/run-local.sh --expanded moss-realtime
 
 `openai-live-client` 按通话维护转写、业务上下文和播放状态。收到新委派后立即清理旧 Agent 播放队列，取消旧工作，并在收到转写后启动新任务。Live 在等待期间可直接出话。Agent 送出首帧时获得下行播放权，网关继续把用户 PCM 送入 Live。开始、播完和打断通过 `session.instructions.append` 通知 Live。Luna 历史保留已完整送出的助手句子。触发旧任务打断的委派保留 1.5 秒接收迟到转写，并按语音时间分开附和与改口。
 
-`tests/media/run.sh openai-live-client` 在本机仿真 Live、Luna 和阿里 TTS，经真实 SIP/RTP 验证新旧语音切换、转写延迟及双通话隔离。浏览器可用 [9903 拨测](http://127.0.0.1:8080/mjsip-call-test/) 验证云端路径。
+`tests/media/run.sh openai-live-client` 在本机仿真 Live、Luna 和阿里 TTS，经真实 SIP/RTP 验证新旧语音切换、转写延迟及双通话隔离。验证云端路径需另行部署拨测客户端。
 
 Live 与 Live Client 每路由共用四个基于 NIO selector 的上行调度分片。正常会话每 20 ms 发送语音或静音。WebSocket 有写入在途时跳过当次发送，恢复后继续按节拍发送，以电话 PCM 采集时间为起点，常态发送前丢弃帧龄达到 120 ms 的 PCM。Live Client 外部打断后建立新 Live 会话，最多保留切点后 10 秒输入。连接就绪后分批补送，每条消息最多 80 ms PCM，排空并结束恢复期后回到常态节拍。控制消息独立排队并优先发送。单次 WebSocket 文本写入 2 秒未完成时，连接关闭，语音状态变为 `unavailable`，原因为 `live_send_timeout`。指标 `speech.gateway.live.audio.tick.late`、`speech.gateway.live.audio.tick.missed`、`speech.gateway.live.audio.input.dropped` 与 `speech.gateway.live.audio.send.dropped` 按被叫和音频分片记录，分别用于观察节拍延迟、错过的节拍、淘汰的输入帧和因写入在途而跳过的发送。
+
+</details>
+
+## 第三方依赖
 
 MjSIP 与 Media Core 分别带有 GPL 和 AGPL 许可证。公开版本提供网关源码及媒体补丁。模型权重、凭据、运行档案和第三方运行库由使用者自行准备。相关依赖保留各自的许可要求。分发组合制品前请核对上游许可证和相应授权。
