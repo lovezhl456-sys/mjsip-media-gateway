@@ -1,5 +1,31 @@
 # 端口、参数与生效条件
 
+## 业务剧本
+
+[装配、调用和回退](../playbooks.md)。只用于 Java ATD 分机，各参数在进程启动时读取。编排文件和分机绑定可在本机站点更新，来电期间不重新加载。
+
+| 参数 | 默认值与生效条件 |
+|---|---|
+| `MJSIP_PLAYBOOK_DIR` | 默认空。启动脚本接收私有绝对目录并开放 9988。移除后重启即关闭测试入口，保留数据 |
+| `MJSIP_PLAYBOOK_FILE` | 默认空，使用随包演练。仅首次创建目录时按所给绝对路径导入 YAML |
+| `gateway.routing.routes[号码].playbook` | 默认 false。仅允许 atd-cascade，须有 Java 控制和发布版本。未绑定或目录不可用时拒绝该分机，避免意外转为普通问答 |
+| `gateway.playbooks.directory` | 裸 JAR 启用剧本时必须提供的私有绝对目录，一个进程独占，不得放在静态站内 |
+| `gateway.playbooks.seed-number` / `seed-file` | 默认空。裸 JAR 不自动发布。首次指定开放的号码后，按可选文件或随包演练创建 v1。已存在目录以保存结果为准 |
+| `gateway.playbooks.business-port` | 默认 0，本机模拟。显式配置 1024–65535 后只请求该回环端口的固定合同 |
+| `gateway.playbooks.timeout-ms` | 默认 2500 毫秒，200–10000。查单和预约在语音线程外等待。预约请求单独保留迟到结果 |
+| `gateway.direct.playbook-seat` | 默认已启用的 assistance-seat，未登记时走不可用分支。要求直连与控制能力，仅可选已登记本机分机或浏览器坐席，禁止中继 |
+| `gateway.voice-test.console-port` | 剧本管理同源端口也默认 8080。变更须同步 Nginx 与浏览器来源 |
+
+## 网页语音测试
+
+[部署与停用](voice-test.md)。本机网页默认使用 `/voice-center/voice-test/ws`，Nginx 回环转发至 19792 的 `/v1/voice-test/ws`。诊断 GET、SIP/UDP 15089 和 ICE/WebRTC 配置各自独立。
+
+| 参数 | 默认值与限制 |
+|---|---|
+| `MJSIP_ATD_VOICE_TEST` | 由 `deploy/java-atd.sh` 转换，接受 `true` 或 `false`。仅 `mjsip_daily_gpt` 且无测试 PIN 和探针通道时默认开启，其他部署默认关闭。变更后重启，保留既有电话控制配置 |
+| `gateway.voice-test.enabled` | 直接启动 JAR 时默认 false。开启后只允许已配置 ATD 级联的 9989 和显式启用剧本的 9988，和原生电话共用一席。受管接听许可、隔离检查与用量控制继续生效 |
+| `gateway.voice-test.console-port` | 来源端口默认 8080，合法范围 1–65535。限可信本机 HTTP 站点。修改后须同步站点监听与 CSP，不能用来改写媒体目的地 |
+
 [部署入口](README.md) · [架构](../architecture/README.md) · [握手协议](../atd-cascade.md) · [运行状态](../verification/README.md)
 
 ## 可选来电证据

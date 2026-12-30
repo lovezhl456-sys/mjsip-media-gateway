@@ -1,0 +1,55 @@
+id: order_lookup
+name: 测试订单查询
+version: 1
+initial: menu
+scenes:
+  menu:
+    say: "查订单请按一，或直接说查订单。需要人工请按零。"
+    "on":
+      key_1: collect
+      intent_query_order: collect
+      key_0: assistance
+      intent_human: assistance
+  collect:
+    say: "请报订单号后六位，或用按键输入后按井号。"
+    field: order_suffix
+    accept: [spoken_digits, keypad]
+    pattern: "^[0-9]{6}$"
+    keypad_finish: "#"
+    total_timeout_ms: 15000
+    inter_digit_timeout_ms: 5000
+    retries: 1
+    "on":
+      valid: lookup
+      exhausted: assistance
+      cancelled: menu
+  lookup:
+    action: order_status_read
+    argument: order_suffix
+    "on":
+      shipped: shipped
+      missing: missing
+      unavailable: unavailable
+      ambiguous: assistance
+      unauthorized: assistance
+  shipped:
+    say: "查询到这笔测试订单已发货。"
+    after_sent: menu
+  missing:
+    say: "没有查到匹配的订单，请核对号码。"
+    after_sent: collect
+  unavailable:
+    say: "订单系统暂时无法查询，我还不能确认状态。"
+    after_sent: assistance
+  assistance:
+    action: request_after_sales_seat
+    "on":
+      bridged: in_service
+      unavailable: no_seat
+      cancelled: menu
+  in_service:
+    "on":
+      returned_to_ai: menu
+  no_seat:
+    say: "现在无法接通人工，您可以稍后再拨。"
+    after_sent: menu

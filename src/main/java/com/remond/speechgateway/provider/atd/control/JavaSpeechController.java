@@ -146,6 +146,14 @@ public final class JavaSpeechController implements VoiceChannel {
         if (action!=Action.PREPARE) waitingForDelivery=id;
         replies.request(id,generation,revision,context,action==Action.PREPARE,action==Action.COMMIT);
     }
+    @Override public void prompt(long id, long generation, String line) {
+        if (ending || closed.get()) return;
+        if (initialized != 2) throw new IllegalStateException("语音中控未就绪");
+        hints.requested();
+        waitingForDelivery = id;
+        replies.prompt(id, generation, line);
+    }
+
     @Override public boolean awaitingText(long id,long generation) {
         return !ending && !closed.get() && replies.awaitingText(id,generation);
     }

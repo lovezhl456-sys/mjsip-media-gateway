@@ -24,6 +24,11 @@
     <dependencies>
         <dependency>
             <groupId>com.remond</groupId>
+            <artifactId>voice-test-ws</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.remond</groupId>
             <artifactId>voice-llm</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -98,6 +103,10 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.yaml</groupId>
+            <artifactId>snakeyaml</artifactId>
         </dependency>
 
         <!-- RTP/RTCP、jitter、SDP、DTMF 与媒体时钟均来自 RestComm Media Core。 -->

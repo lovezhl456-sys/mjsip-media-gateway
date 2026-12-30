@@ -254,6 +254,8 @@ public final class GatewaySession implements AutoCloseable {
         return backend == SpeechBackend.IDLE && attached ? SpeechStatus.READY : backend.status();
     }
 
+    public boolean hangupRequested() { return backend.hangupRequested(); }
+
     public boolean answered() {
         synchronized (generationLock) {
             return answeredAtNs != null && isActive();
@@ -635,6 +637,10 @@ public final class GatewaySession implements AutoCloseable {
 
     private void onDtmf(DtmfPacket packet) {
         synchronized (generationLock) {
+            if (diversion == this && state == SessionState.ACTIVE && "*".equals(packet.digit())) {
+                backend.heldDtmf(packet.digit());
+                return;
+            }
             if (diversion != null || state != SessionState.ACTIVE) {
                 return;
             }

@@ -3,6 +3,7 @@ package com.remond.speechgateway.provider.openai;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.remond.speechgateway.config.SipRoutingProperties;
 import com.remond.speechgateway.domain.TranslationLanguages;
+import com.remond.speechgateway.playbook.runtime.PlaybookService;
 import com.remond.speechgateway.provider.SpeechBackend;
 import com.remond.speechgateway.provider.atd.AtdOptions;
 import com.remond.speechgateway.provider.atd.AtdSpeechCall;
@@ -32,6 +33,10 @@ public final class SpeechBackendFactory {
     private static final Duration REALTIME_SETUP_TIMEOUT = Duration.ofSeconds(10);
     private static final int CASCADE_WORKERS = 8;
     private final SpeechSettings settings;
+    private PlaybookService playbooks;
+
+    @Autowired
+    void playbooks(PlaybookService service) { this.playbooks = service; }
     private final ObjectMapper json;
     private final StreamingSpeech streaming;
     private final MossSpeech moss;
@@ -158,6 +163,11 @@ public final class SpeechBackendFactory {
         var factory = routed.get(calledNumber);
         if (factory == null) {
             throw new IllegalArgumentException("Unconfigured SIP route");
+        }
+        if (playbooks != null && playbooks.manages(calledNumber)) {
+            var options = AtdOptions.local(factory.settings.instructions());
+            if (!options.javaControl()) throw new IllegalStateException("剧本分机只支持 Java 控制");
+            return new AtdSpeechCall(options, factory.http, json, output, playbooks.open(calledNumber, sessionId));
         }
         return factory.open(sessionId, sampleRate, languages, output);
     }

@@ -8,6 +8,8 @@ Java 21 网关内置采集和只读接口。沿用日常受管 9989、MySQL 8.4�
 
 访问权限限定在可信单用户本机。仅使用回环地址，前端和 API 同源。静态站点路径 `/voice-center/`，使用相对地址加载资源。禁止将本机专用路由映射到公网、局域网或不受信任的同源页面。共享部署需要另行实现身份认证、权限和保留策略。
 
+[剧本管理](../playbooks.md)只在额外配置剧本目录时启用。站点清单包含 `playbooks`，只将指定的管理操作代理到 `/v1/playbooks/`。核对同源限制、操作票、请求大小和版本冲突。诊断和静态文件继续只读。回退先停用测试分机，再按原清单恢复站点与配置，保留私有剧本目录和归档。
+
 ## 1. 初始化独立表
 
 新专库由 [local.sh](../../deploy/mysql/local.sh) 自动初始化。已有专库由管理员核对实例、数据库和应用账号后执行[诊断表定义](../../deploy/mysql/diagnostics.sql)。该脚本新建 `atd_call_trace`，对默认本机应用账号授予该表的查询、插入和更新权。自定义账号时须按实际部署调整授权对象。保留原计费账本和配置。
@@ -44,7 +46,7 @@ node console/tools/stage-site.mjs "$SITE" "$SEAT" "$CONF"
 node console/tools/import-replays.mjs --source "$SYNTHETIC_ROOT" --output "$SITE/archive"
 ```
 
-核对生成的 [Nginx 片段](../../deploy/voice-center.conf.in)，放入现有 8080 服务的独立子配置，执行 `nginx -t` 通过后再执行 `nginx -s reload`。仅转发受控的 GET 路由。外部不可见 Java 控制、账本管理、录音目录或安装脚本。界面不触发电话启动、停机和真实模型请求。
+核对生成的 [Nginx 片段](../../deploy/voice-center.conf.in)，放入现有 8080 服务的独立子配置，执行 `nginx -t` 通过后再执行 `nginx -s reload`。诊断只允许受控 GET。另有[网页语音测试](voice-test.md)的精确 WS 升级路径，需用户主动点击拨打才会申请麦克风并使用真实模型。外部不可见 Java 控制、账本管理、录音目录或安装脚本。界面不自动启停电话。
 
 ## 站内指南
 

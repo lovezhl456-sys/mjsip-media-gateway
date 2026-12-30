@@ -6,7 +6,7 @@ export const stages = [
 ]
 const labels = {
  vad:{vad_start:'人声开始',vad_end:'人声结束',vad_limit:'人声区间达到记录上限',vad_unavailable:'人声检测不可用'},
- input: {sip_invite:'收到来电',sip_setup:'建立会话',media_open:'媒体就绪',sip_answer:'接听响应',sip_ack:'接听确认',listen:'建立识别窗口',caller_start:'来电人开口',caller_end:'上行末声',ready:'中控就绪',near_candidate:'近端起音',media_summary:'媒体统计',last_voice:'Java 近端末声'},
+ input: {playbook:'业务剧本事件',ws_first_rtp:'网页首个上行包',ws_media:'网页媒体统计',sip_invite:'收到来电',sip_setup:'建立会话',media_open:'媒体就绪',sip_answer:'接听响应',sip_ack:'接听确认',listen:'建立识别窗口',caller_start:'来电人开口',caller_end:'上行末声',ready:'中控就绪',near_candidate:'近端起音',media_summary:'媒体统计',last_voice:'Java 近端末声'},
  atd:{
   ten_request:'TEN 复核句末',ten_finished:'TEN 判断已说完',ten_unfinished:'TEN 判断未说完',
   ten_wait:'TEN 提示等待，仅记录',ten_pending:'TEN 尚未返回，沿用原判断',ten_no_match:'TEN 无匹配转写',
@@ -24,7 +24,7 @@ const labels = {
  llm:{reply_failed:'正文生成失败',draft:'开始起草',draft_reuse:'沿用草稿',draft_miss:'放弃草稿',draft_failed:'草稿失败',draft_first:'草稿首次输出',draft_revised:'草稿已修订',model_request:'文字模型请求',llm_first:'首批文字',first_clause:'首个获准分句',reply_local:'本地规则回答',local_draft_reuse:'沿用本地草稿',response_complete:'生成结束',response_limited:'达到长度限制',model_timing:'模型耗时',usage:'模型用量',fixture_request:'请求固定回复',fixture_write:'返回固定文字',warm_ready:'连接已准备',warm_start:'开始预连接'},
  tts:{preview:'首段预合成',tts_request:'提交合成请求',tts_audio:'合成音频就绪',tts_timing:'合成耗时',trim:'裁剪前导静音',draft_audio_hit:'命中预合成',draft_audio_miss:'未命中预合成',draft_audio_join:'接续预合成',draft_audio_unavailable:'预合成不可用',draft_audio_fallback:'回到正常合成',synthesis_failed:'合成失败',tts_failed:'合成失败'},
  cue:{ack_query:'安排等待提示',ack_none:'未选出可播提示',ack_late:'提示超过播放时限',ack_unavailable:'提示选择不可用',ack_skip:'已取消待播提示',ack_begin:'承接语入队',ack_sent:'承接语首帧已发',ack_end:'承接语结束',ack_cut:'撤回承接语',received_ack:'实收承接语'},
- play:{pending_ready:'短回应后允许继续原答',release:'允许播放',first_sent:'正文首帧已发',first_content:'正文出现有效声',sentence_sent:'完整分句已发',reply_done:'本轮播放完毕',received_content:'实收正文起声',notice_requested:'申请故障提示',notice_first_sent:'故障提示开始',notice_done:'故障提示结束',playback_resumed:'恢复旧答',keep_speaking:'继续原答',closing_ack:'答完后的简短回应',pending_address:'首答前的短促回应',release_held:'暂缓放音',utterance_end:'本轮结束',utt_end:'本轮结束',echo_filtered:'回声抑制'},
+ play:{ws_rendered:'浏览器渲染回执',ws_cleared:'浏览器清除旧代次',pending_ready:'短回应后允许继续原答',release:'允许播放',first_sent:'正文首帧已发',first_content:'正文出现有效声',sentence_sent:'完整分句已发',reply_done:'本轮播放完毕',received_content:'实收正文起声',notice_requested:'申请故障提示',notice_first_sent:'故障提示开始',notice_done:'故障提示结束',playback_resumed:'恢复旧答',keep_speaking:'继续原答',closing_ack:'答完后的简短回应',pending_address:'首答前的短促回应',release_held:'暂缓放音',utterance_end:'本轮结束',utt_end:'本轮结束',echo_filtered:'回声抑制'},
  end:{withdraw:'撤回草稿',failed:'处理失败',barge:'插话时有旧声',old_stop:'旧声停止',floor_taken:'正式让话',floor_requested:'请求让话',playback_paused:'暂时停播',queue_cleared:'清除旧答',pause_words:'识别支持暂停',pause_voice:'发声支持暂停',responsive_atd:'判轮支持暂停',responsive_asr:'识别支持暂停',empty:'回答为空',silent:'无有效声音',reply_timeout:'回答超时',recovery_needed:'等待恢复',recording_cut:'观察窗结束仍有声',sip_end:'信令结束',close:'会话结束',notice_failed:'提示失败',notice_timeout:'提示超时',detector_late:'判轮滞后',measurement_conflict:'计量字段冲突',stale_output:'过期回答丢弃'}
 }
 const index=new Map(Object.entries(labels).flatMap(([stage,group])=>Object.entries(group).map(([key,name])=>[key,{name,stage}])))

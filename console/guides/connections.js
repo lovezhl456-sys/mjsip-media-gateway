@@ -24,7 +24,7 @@ export const links={
   ['synth','deliver','分帧'],['deliver','receipt','实际送出'],['receipt','memory','整句完成']
  ],
  topology:[
-  ['web','api','只读 GET'],['api','java','同进程'],['client','rtp','SIP / RTP'],
+  ['web','api','只读 GET'],['web','java','SIP + RTP',true],['api','java','同进程'],['client','rtp','SIP / RTP'],
   ['rtp','java','媒体帧'],['java','db','JDBC'],['java','gateway','工作流'],
   ['gateway','atd','WS'],['gateway','speech','HTTP']
  ],
@@ -54,7 +54,7 @@ const implementation={
  turn:{vad:'audio/SpeechActivity',fish:'control/DetectorEvents',asr:'control/RecognitionWindow',speaker:'SpeakerWindow',judge:'AtdTurns',ten:'TenEvidence',target:'Addressee',play:'OverlapFloor',resume:'OverlapSignals'},
  media:{wire:'/media/G711',echo:'TelephoneEcho',near:'NearSpeech',fork:'AtdSpeechCall',tick:'control/DetectorEvents',asr:'control/RecognitionWindow',response:'control/ReplyAudio',pcm:'audio/PlaybackWindow',sent:'PlaybackEvidence'},
  answer:{hint:'control/ConnectionHints',draft:'control/ReplyController',preview:'control/ReplyAudio',commit:'AtdTurns',permit:'policy/ReplyAuthorization',synth:'SynthesisQueue',deliver:'/provider/SpeechBackend',receipt:'PlaybackEvidence',memory:'AtdDialogue'},
- topology:{web:'@deploy/voice-center.conf.in',api:'/diagnostics/DiagnosticController',client:'/sip/SdpOffer',db:'store/MysqlVoiceStore',java:'AtdComponents',rtp:'/media/MediaCoreSession',atd:'AtdSocket',gateway:'inference/LoopbackInference',speech:'inference/AcousticInference'},
+ topology:{web:'/voicetest/VoiceTestSocket',api:'/diagnostics/DiagnosticController',client:'/sip/SdpOffer',db:'store/MysqlVoiceStore',java:'AtdComponents',rtp:'/media/MediaCoreSession',atd:'AtdSocket',gateway:'inference/LoopbackInference',speech:'inference/AcousticInference'},
  trace:{timing:'/service/GatewaySession',sdk:'/service/SessionManager',collector:'/service/SessionManager',journal:'/diagnostics/CallJournal',history:'/diagnostics/DiagnosticStore',read:'/diagnostics/DiagnosticController',reserve:'control/MeteredModel',usage:'store/Usage',settle:'store/MysqlVoiceStore'},
  recovery:{admit:'/sip/TelephoneSeat',session:'AtdSpeechCall',lag:'DetectorProgress',notice:'FailureNotice',error:'control/JavaSpeechController',asr:'AsrEndpoint',stop:'/service/GatewaySession',drain:'/service/SessionManager',verify:'@docs/verification/README.md'}
 }

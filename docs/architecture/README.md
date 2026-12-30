@@ -8,6 +8,10 @@ Java 在允许请求模型前，先检查本通配置与可用余额。普通回
 
 图中按职责画出模型调用。选用[统一网关工作流](../atd-cascade.md#统一网关工作流)时，声音、判轮和文字分别从同一回环端口进入。SIP/RTP、数据库和播放决策保持独立。日常 GPT 和评测 GPT 分别登记，网关统一执行语音日额度，原始语音不送给文字模型。检测器只给出标签与概率，Java 根据采样时钟生成话轮事件。Java 体验组合同时启用[识别和检测两条判轮路径](java-control.md#识别与判轮并行)。检测器不可用时，Java 继续接收语音、复核转写、识别续说和打断。下图通向 Fish ATD 的两条连线仅在启用检测器时存在。
 
+## 可选的业务剧本
+
+[9988 剧本分机](../playbooks.md)与 9989 共用准入和语音回执。`CallFlow` 固定一个版本，消费正式识别、按键、独立计时和带编号的后台结果。已批准话术直接走分句与合成。改口撤回上一请求的播放资格，写回执单独落盘。只有人工桥接成功后才进入人工服务。挂断停止定时和播报，摘要独立投递。下方逻辑图仍以普通 9989 为主。
+
 ## 诊断旁路
 
 [历史对话与单通追踪图](../diagnostics.md)单独说明观察路径。日常席位准入时分配内部通话编号，接听、判轮、转写、模型、合成和发声回执在原业务决策点记录。事件在内存中按通聚合，结束后经后台写入独立 MySQL 表。网页只读统计和自检证据，不持有播放权。该旁路不改变下方实时媒体链路的方向。
@@ -22,9 +26,9 @@ Java 在允许请求模型前，先检查本通配置与可用余额。普通回
 
 ```mermaid
 flowchart LR
-  caller["SIP 电话 / WebRTC 浏览器"]
+  caller["SIP 电话 / WebRTC / 网页语音测试"]
   subgraph java["Java 语音中控"]
-    media["接入与媒体<br/>MjSIP · Media Core"]
+    media["接入与媒体<br/>MjSIP · Media Core / voice-test-ws"]
     sessionCtl["会话、判轮和回答控制<br/>AtdSpeechCall · JavaSpeechController"]
     llm["独立文字组件<br/>voice-llm"]
   end
@@ -78,6 +82,7 @@ Java 先用原始来电判断权限和业务限制，再按当前话题整理生
 |---|---|---|
 | 既有交换机接入 | 来电 → FreeSWITCH → Java SIP/UDP 与 RTP | 上游保持原拨号和接入策略，Java 接管送到本路由的媒体与语音业务 |
 | SIP 直连 | 电话终端 → `SipUdpServer` → `SessionManager` | MjSIP 处理事务与对话，Media Core 管理端口、G.711、RTP/RTCP、DTMF 与调度 |
+| [网页语音测试](../deployment/voice-test.md) | 8080 → `VoiceTestSocket` → `SessionManager` | 独立 `voice-test-ws` 处理同一连接上的 SIP 和完整 RTP，`WsRtpMediaSession` 负责 PCM、播放代次与回执。仅与原生 9989 共享席位和会话层，不分配 UDP 端口 |
 | 浏览器直连 | SIP.js → `BrowserSip`，音频另走 WebRTC | Java 处理 SIP over WebSocket、ICE Lite、DTLS-SRTP，媒体仍进入同一个会话管理器 |
 | 双接入和独立业务 | 两条浏览器连接 → 两个接入 → 一条业务内线 | 活动接入向业务发送上行。业务只处理一份用户语音。接入冗余不复制模型状态 |
 

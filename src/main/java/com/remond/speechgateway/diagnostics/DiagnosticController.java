@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
+import com.remond.speechgateway.support.ConsoleAccess;
 import java.util.concurrent.Semaphore;
 
 /** 受管本机电话的只读入口。来自浏览器的跨站请求和非回环地址都不接受。 */
@@ -21,8 +21,6 @@ public final class DiagnosticController {
     private final DiagnosticStore service;
     private final Registry calls=Registry.instance();
     private final Semaphore readers=new Semaphore(3);
-    private static final Set<String> LOCAL=Set.of("127.0.0.1","::1","0:0:0:0:0:0:0:1");
-    private static final Set<String> CONSOLES=Set.of("http://127.0.0.1:8080","http://localhost:8080");
 
     private final CheckCapture capture;
 
@@ -32,11 +30,7 @@ public final class DiagnosticController {
     }
 
     static boolean local(HttpServletRequest req) {
-        String origin=req.getHeader("Origin");
-        String site=req.getHeader("Sec-Fetch-Site");
-        return LOCAL.contains(req.getRemoteAddr()) && "127.0.0.1".equals(req.getServerName())
-                && "1".equals(req.getHeader("X-Voice-Console"))
-                && (origin==null || CONSOLES.contains(origin)) && (site==null || "same-origin".equals(site));
+        return ConsoleAccess.local(req);
     }
 
     private boolean available(HttpServletRequest req){return Registry.allowed() && local(req);}

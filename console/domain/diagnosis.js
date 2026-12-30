@@ -1,4 +1,5 @@
 import {delta,first,when,num,timeLabel,quantile} from './events.js'
+import {playbookMarkers} from './playbook.js'
 import {elapsedEvidence} from './explanation.js'
 
 export const defaultSlow=2000
@@ -75,6 +76,11 @@ function explain(t,c,next,threshold) {
  const endLabel=t.measure==='heard'?'实收正文':'正文发出'
  const checked=num(t.replyAt)
  const describe=(type,headline,detail,at,clue='')=>({type,headline,detail,at:num(at)?at:(t.endAt??t.startAt??0),clue})
+ if(c.playbook&&!fail){
+   if(num(t.delivered))return describe('unheard','剧本提示已发完','已核对整段提示的发送回执。对端是否实际听到仍需接收侧证据。',t.delivered)
+   if(num(t.revoked))return describe('interrupted','剧本提示已撤销','旧提示不再具备播放或确认资格。请在剧本轨迹里核对后续分支。',t.revoked)
+   return describe(inFlight?'live':'unknown','尚无完整播报回执','这一步可能在等待输入、等待业务结果或已经挂机。',t.startAt)
+ }
  if(outcome==='unexpected_commit')return describe('ack','一声附和触发了新回答','脚本将这句标为附和，但出现了新的正式提交。核对前一轮是否尚未发声，以及让话时的转写是否完整。',t.commitAt,'附和与正式提交并存')
  if(fail||(!next&&c.status==='failed')){
    const code=fail?.data?.reason
@@ -148,7 +154,12 @@ export function analyze(raw,threshold=defaultSlow){
   events.sort((a,b)=>a.at-b.at)
  }
  const c={...raw,events}
- const bases=raw.turns?.length?raw.turns:fromMarkers(c,events)
+ const flow=playbookMarkers(events)
+ if(flow){
+   c.playbook=flow
+   c.subject='剧本 '+flow.book+' v'+flow.version
+ }
+ const bases=flow?.turns.length?flow.turns:raw.turns?.length?raw.turns:fromMarkers(c,events)
  c.turns=bases.map(item=>{
   const es=events.filter(e=>e.turn===item.turn)
   const sentAt=when(es,'first_sent'),audioAt=when(es,'tts_audio')

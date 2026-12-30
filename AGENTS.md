@@ -12,8 +12,14 @@
 ## 语音中控的模块边界
 
 - 能力按组件划分，外部文字模型调用放在独立 Maven 模块 `components/llm`。新模型协议实现 `LanguageModel`，由 `AtdComponents` 装配。禁止把密钥读取、供应商协议或流式解析散落在 SIP、判轮、合成和对话规则中。文字模块不依赖网关、JDBC 或本机语音服务。
+- 网页语音测试的 SIP 事务、私有 SDP、RTP 和发送节拍归 `components/voice-test-ws`。Spring 适配归 `voicetest`，媒体回调归 `media/WsRtpMediaSession`，两种入口共用 `TelephoneSeat`。网页组件位于 `console/dial`，不把网络或音频对象附在会随导航重建的 DOM 上。独立测试运行 `./scripts/mvnw -pl components/voice-test-ws verify`。实际拨测遵循 [网页拨测部署](docs/deployment/voice-test.md)。
 - Java 控制模式下，语音窗口、判轮事件、打断、业务规则、费用、授权和回执在 Java 内。Python 仅处理推理和必要的声学预处理、模型状态与设备调度。新增协议分别回归两个入口，禁止隐式降级到兼容模式。
 - `./scripts/mvnw -pl components/llm verify` 可独立验证文字组件。整包使用 `./scripts/mvnw verify`，从根目录的 `target/` 取网关制品。组件测试和网关测试分别统计。`src/pom.xml` 沿用现有源码和制品位置。架构和部署见 [Java 控制架构](docs/architecture/java-control.md) 和 [Java 控制部署](docs/deployment/java-control.md)。
+
+## 剧本边界
+
+- `playbook` 只决定可用输入、场景、受控动作和回执。`playbook/runtime` 连接单通事件队列与后台执行，`playbook/store` 负责目录、事务和摘要。预约只由 `TaskState` 持有，媒体发送权只在 Java 语音控制，直连坐席只交给 `CallControl`。禁止从剧本执行代码、发任意网络请求或选择任意外呼号码。
+- `console/playbooks` 只维护表单、视图和模拟步骤，禁止在前端复制业务状态机。测试见[剧本回归入口](docs/playbooks.md#回归入口)。变更同时核对 [9988 试拨](docs/deployment/voice-test.md)、未配置分机、按键去重、迟到结果、重开读回和共享席位。
 
 ## 通话诊断边界
 

@@ -4,11 +4,11 @@ export const node=(id,icon,title,subtitle,owner,input,output,fault,step,kind='ma
 const call={
  name:'通话全链路',title:'从来电到听见回答',lead:'按箭头读一通电话的主路径。预连接、转写和判轮可以并行。',focus:'control',
  nodes:[
-  node('phone','calls','来电接入','SIP · 9989','本机 SIP 终端','终端发起 INVITE，声明回环媒体地址和 PCMA 或 PCMU。','中控核对分机、席位、模型配置和额度，允许后建立会话。','席位已占用时第二通返回 486。先查活动通话和评测互斥。','daily/verify'),
-  node('media','wave','媒体收发','MjSIP · G.711','Java / Media Core','信令协商后的 RTP 音频，包含静音、回声和近端人声。','按媒体时钟还原 8 kHz 上行，并保留播放代次与帧发送回执。','先对照 SDP 里的地址、编解码和 RTP 端口，再查丢包或抖动。','daily/host'),
+  node('phone','calls','来电接入','SIP · 9989','本机 SIP 终端 / 网页语音测试','电话用 SIP/UDP。网页使用 voice-test.v1，一条 WebSocket 交错发送完整 SIP 和二进制 RTP。','中控核对分机、席位、模型配置和额度。9989 进入普通对话，启用剧本的 9988 固定接通时版本。','席位已占用时第二通返回 486。先查活动通话和评测互斥。','daily/verify'),
+  node('media','wave','媒体收发','MjSIP · G.711','Media Core / WsRtpMediaSession','UDP 由 Media Core 接入。网页由 WsRtpMediaSession 解封 RTP，两者均以 20 ms G.711 向会话送音。','按媒体时钟还原 8 kHz 上行，并保留播放代次与帧发送回执。','网页查麦克风、收发包数和播放队列。电话查 SDP、编解码和 RTP 地址。','daily/host'),
   node('window','filters','上行处理','回声处理 · 切窗','Java / 通内音频窗口','上行采样、已播放音频和语音活动。','声学帧持续进入判轮，独立窗口交给短段与主识别。可选 VAD 标记真实采样位置。','回声不能当成新指令。弱声、尾音和静音边界要结合原始时序检查。','standalone/caller'),
   node('reply','bubble','生成正文','voice-llm · GPT','Java / MeteredModel','通过校验的当前问题、必要上下文和专库配置。受保护的明确答复可在 Java 本地生成。','外部生成需先预占，按流式分句返回内容并核对用量。受管入口只向文字模型提供所需文字。','用量不明保留预占。生成失败不换模型，按通内规则重问或给出独立提示。','daily/db'),
-  node('control','stack','话轮控制','Java · 提交与撤销','AtdSpeechCall / AtdTurns','Fish 标签、识别稿、近端语音、当前播放状态和选配证据。','Java 决定继续听、暂停、提交或撤销。新一轮只能使用仍属当前窗口的结果。','续说、改口或换轮后撤销旧候选。迟到的判断没有播放权。','standalone/java','core'),
+  node('control','stack','话轮控制','Java · 提交与撤销','AtdSpeechCall / AtdTurns','Fish 标签、识别稿、近端语音、当前播放状态和选配证据。','Java 决定继续听、暂停、提交或撤销。9988 的 CallFlow 只接收正式输入和有效的业务回执，按键与语音共用场景。','续说、改口或换轮后撤销旧候选。迟到的判断没有播放权。','standalone/java','core'),
   node('models','activity','识别与判轮','ASR ∥ Fish ATD','本机模型进程','主识别读取当前较长窗口，短识别读取短窗，Fish 保留本通声学上下文。','Qwen3-ASR 与 SenseVoice 交回文字，Fish 返回标签与概率，由 Java 对齐时间。','判轮服务被设为必需时，启动异常阻止接入。允许独立识别时按配置继续。','standalone/audio'),
   node('review','check','分句审核','内容 · 代次 · 许可','Java / 回答与播放控制','本地答复或流式候选分句、业务回执、当前播放代次。','只放行获准的内容。开启预合成时可先生成音频，仍要单独获得播出许可。','未确认办理结果不得口头承诺成功。旧代次、未通过审核的分句不进入播放。','standalone/java'),
   node('tts','head','语音合成','Kokoro · 24 kHz','本机声音服务','指定分句、音色与速率。正式回答和可选本机承接语采用不同的触发规则。','音频返回 Java 后按电话采样与播放节拍下发。承接语与正文首音分开计时。','核对音色、非静音输出和首段裁剪。过期的预合成音频不得补播。','standalone/assets'),

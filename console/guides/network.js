@@ -7,7 +7,7 @@ import {links} from './connections.js'
 const topology={
  name:'进程与端口',title:'日常 9989 的本机拓扑',lead:'箭头从访问方指向服务。所有本机端口绑定回环地址，图中不显示实时运行状态。',focus:'java',
  nodes:[
-  service('web','eye','追踪站点','HTTP · 8080','Nginx / voice-center','浏览器访问本机静态资源、受管状态文件及合成归档。','仅转发获准的只读诊断请求。指南和架构可独立打开，不触发自检或拨号。','静态资源缺失查发布清单，403 查同源与请求头，502 查 Java 接口。','daily/site'),
+  service('web','eye','语音测试与追踪','HTTP / WS · 8080','Nginx / VoiceTestSocket','浏览器访问本机静态资源、受管状态文件及合成归档。','诊断只读。剧本通过独立同源管理入口保存和发布。/voice-center/voice-test/ws 接入 Java 19792，voice-test.v1 传送 SIP、RTP 和 9988 剧本按键，和 UDP 共享一席。','静态资源缺失查发布清单，403 查同源与请求头，502 查 Java 接口。','daily/site'),
   service('api','chart','诊断接口','GET · 19792','Java / diagnostics','读取日常通话、待写入事件和已授权合成自检信息。与控制器同一进程。','按通话 ID 和轮次返回已遮盖的事件，历史由后台任务写入专库。','诊断关闭时核对发布号、日常配置、回环绑定和是否含测试通道。','daily/site'),
   service('client','calls','电话终端','PCMA / PCMU','本机 SIP 客户端','在终端拨 sip:9989@127.0.0.1:15089。','发起本机信令协商，按 SDP 交换 G.711 音频。','未接入外部 PBX。无法接通时先确认分机、端口与席位。','daily/verify'),
   service('db','database','独立专库','MySQL · JDBC','MySQL 8.4 / voice_gateway','接收模型配置、预算预占、用量和诊断写入。手动部署示例端口 33393，实际以 DB URL 为准。','在配置行锁内完成额度检查。诊断表与费用凭据分开管理。','账本不可用时不能绕过预占。保留待核对用量，按权限恢复原实例。','daily/db'),
@@ -17,7 +17,7 @@ const topology={
   service('gateway','network','模型网关','HTTP / WS · 8790','受管工作流 / mjsip.reply','按工作流分派判轮、转写、合成和文字请求。外部文字服务凭据由网关持有。','语音留在本机。获准的文字和必要上下文发往 GPT，日常与评测共享额度。','绑定或额度错误时停止外发。独立部署可按专库绑定另选 HTTPS 出口。','daily/managed'),
   service('speech','head','识别与合成','HTTP · 19372','Python / 本机声音服务','Qwen3-ASR 做主识别，SenseVoice 做短段识别，Kokoro 做合成。','工作流返回文本或语音。独立 Java 可直接按相同端口访问。','分开核对主识别、短段和非静音合成。单项成功不能代表全链路可用。','standalone/audio')
  ],
- note:'同一 Java 进程内包含诊断接口和信令媒体。独立模式可直接连 19300 与 19372。另有按需进程 19382 承接语、19383 CAM++、19384 TEN。'
+ note:'网页拨测与 SIP 电话复用同一 Java 进程。网页无需额外媒体端口或 FreeSWITCH。独立模式可直接连 19300 与 19372。另有按需进程 19382 承接语、19383 CAM++、19384 TEN。'
 }
 export const maps={parallel,call,turn,media,answer,topology,trace,recovery}
 for(const [id,map] of Object.entries(maps))map.edges=links[id]

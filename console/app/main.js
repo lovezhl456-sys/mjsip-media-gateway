@@ -1,4 +1,4 @@
-import {state as s,aggregate,refresh,heartbeat,lookup,revision} from './data.js'
+import {state as s,aggregate,refresh,heartbeat,lookup,revision,getJSON} from './data.js'
 import {read,save,download,report} from './storage.js'
 import {icon,esc,empty,tool,callLink} from './view.js'
 import {statusView} from './status.js'
@@ -12,9 +12,32 @@ import {exportCaller} from '../trace/retest.js'
 import {slowLimits} from '../domain/diagnosis.js'
 
 const bar=document.getElementById('bar'),main=document.getElementById('main'),dialog=document.getElementById('dialog')
-const pages=[['history','calls','通话记录'],['analysis','chart','诊断分析'],['compare','compare','同题对比'],['status','activity','运行状态'],['deployment','book','部署指南'],['architecture','network','系统架构']]
+const pages=[['history','calls','通话记录'],['analysis','chart','诊断分析'],['compare','compare','同题对比'],['playbooks','flow','业务剧本'],['status','activity','运行状态'],['deployment','book','部署指南'],['architecture','network','系统架构']]
 const isGuide=page=>page==='deployment'||page==='architecture'
-let guide
+let guide,dial,studio
+function showPlaybookSeat(seat){
+ if(screen!=='playbooks')return
+ s.seat=seat
+ const pill=bar.querySelector('#seat')
+ if(pill)pill.innerHTML=seatStatus({seat})
+}
+function dialButton(label=''){
+ return `<button class="btn vt-launch" type="button" data-action="dial" aria-label="语音测试" title="语音测试">${icon('phone',16)}<span>${label||'语音测试'}</span></button>
+   <button class="btn square vt-end" data-action="hangup" type="button" title="挂断" aria-label="挂断" ${label?'':'hidden'}>${icon('hangup')}</button>`
+}
+function updateDial(busy,label){
+ const lane=bar.querySelector('.vt-launch span')
+ if(lane)lane.textContent=busy?label:'语音测试'
+ const hangup=bar.querySelector('.vt-end')
+ if(hangup)hangup.hidden=!busy
+}
+async function launchTest(number){
+ try{
+   const {createPanel}=await import('../dial/panel.js')
+   dial??=createPanel(document.getElementById('voice-dialog'),updateDial)
+   dial.open(number)
+ }catch{toast('语音测试加载失败，请刷新页面后重试')}
+}
 const filters=defaultFilters()
 let detail=null,compare=null,screen='history',ticket=0,noticeTimer,lastListY=0,lastCall=null,updating=false
 let dark=read('theme',matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')==='dark'
@@ -25,6 +48,7 @@ function header(){
    <a class="logo" href="#history"><img src="app/mark.svg" alt="">语音中控</a>
    <nav>${pages.map(([key,ico,name])=>`<a href="#${key}" class="${key===selected?'active':''}" ${key===selected?'aria-current="page"':''}>${icon(ico,17)}${name}</a>`).join('')}</nav>
    <div class="actions"><div id="seat">${isGuide(screen)?'<a class="status" href="#status">9989 状态</a>':seatStatus(s)}</div>
+     ${dialButton(dial?.label())}
      ${tool('help','help',isGuide(screen)?'指南说明':'诊断说明','','','plain')}
      ${tool('theme',dark?'sun':'moon',dark?'切换浅色模式':'切换深色模式','','','plain')}
      <a class="btn square plain" href="/" title="总导航" aria-label="总导航">${icon('home')}</a>
@@ -41,6 +65,10 @@ function modal(title,html){
  dialog.showModal()
 }
 function help(){
+ if(screen==='playbooks'){
+   modal('业务剧本','<p>选场景调整话术和分支，校验后保存草稿。模拟对话只在内存重演，需点“已播完”模拟最后一帧送达，测试打断可直接输入新内容。</p><h3>测试分机</h3><p>发布或回退只影响之后接入的来电。可通过语音测试拨 9988，用 1 查订单，按 907042# 体验已发货结果，用 2 模拟预约。收号时星号返回，零是数字。已发送的请求需另行核对回执。</p>')
+   return
+ }
  if(isGuide(screen)){
    modal('使用指南与架构图','<p>部署指南按使用方式区分步骤，核对标记只保存在本浏览器。复制命令后，请在对应工程和终端核对权限与环境。</p><h3>查看组件</h3><p>先看并行调用链，再选组件查看处理条件、相邻组件与源码。通过查找组件定位类名或端口。向下看同一阶段各路在做什么，点击阶段名回到图上。使用 Tab 移动，按回车选择。页面链接会保留当前步骤、节点和场景。</p>')
    return
@@ -75,6 +103,19 @@ async function render(move=false){
  document.title='语音中控 · '+(pages.find(([key])=>key===screen)?.[2]||'单通诊断')
  header()
  if(dialog.open)dialog.close()
+ studio?.detach()
+ if(screen==='playbooks'){
+   try{
+     const {createStudio}=await import('../playbooks/studio.js')
+     if(ticket!==current)return
+     studio??=createStudio(main,{toast,launchTest,showPlaybookSeat})
+     studio.attach(new URLSearchParams(location.hash.split('?')[1]).get('run'))
+     if(move)window.scrollTo(0,0)
+   }catch{
+     if(ticket===current)main.innerHTML=empty('业务剧本暂不可用','请刷新页面并检查站点资源。')
+   }
+   return
+ }
  if(isGuide(screen)){
    try{
      guide=await import('../guides/guide.js')
@@ -141,12 +182,12 @@ async function reload(more=false,notify=true){
  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true')}
  try {
    if(await refresh(s,more)){
-    if(isGuide(screen))return
+    if(isGuide(screen)||screen==='playbooks')return
     await render()
     if(notify)toast(s.errors.length?'部分数据未能载入，请查看提示':more?'已载入更早的记录':'已更新通话记录')
    }
  }catch{
-   if(isGuide(screen))return
+   if(isGuide(screen)||screen==='playbooks')return
    if(!s.calls.length)main.innerHTML=empty('暂时无法读取通话','请核对诊断接口和回放文件。','<button class="btn" data-action="refresh">重试</button>')
    else toast('更新失败，已保留上次记录')
  }finally{if(btn)btn.disabled=false}
@@ -176,6 +217,8 @@ function act(a,b){
  if(a?.startsWith('subset-')){filter({subset:a.slice(7)});return}
  if(a?.startsWith('sort-')){const sort=a.slice(5);filter({sort:sort===filters.sort?sort==='time'?'old':'time':sort});return}
  switch(a){
+  case 'dial':launchTest();return
+  case 'hangup':dial?.hangup();return
   case 'find-component':
    if(screen==='architecture')guide?.searchArchitecture(locationInfo(),modal)
    return
@@ -229,7 +272,8 @@ function act(a,b){
 }
 document.addEventListener('click',e=>{
  const target=e.target
- if(target.closest('#player'))return
+ if(target.closest('#player,.pb-studio'))return
+ if(target.closest('#voice-dialog')&&!target.closest('a[href^="#call/"]'))return
  const a=target.closest('a[href^="#call/"]')
  if(a&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){e.preventDefault();openCall(a.getAttribute('href'));return}
  if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&target.closest('.arch-section tbody a'))window.scrollTo(0,0)
@@ -257,7 +301,7 @@ document.addEventListener('input',e=>{
  el.focus({preventScroll:true});el.setSelectionRange(selectionStart,selectionEnd)
 })
 document.addEventListener('change',e=>{
- if(e.target.closest('dialog,#player'))return
+ if(e.target.closest('dialog,#player,.pb-studio'))return
  const {name,value}=e.target
  if(!name)return
  if(name==='date'&&value==='custom'){
@@ -297,7 +341,7 @@ dialog.addEventListener('submit',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
- if(dialog.open||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return
+ if(dialog.open||document.getElementById('voice-dialog').open||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return
  if(screen==='history'&&['ArrowUp','ArrowDown'].includes(e.key)&&!e.target.closest('input,select,textarea,button')){
    const list=[...document.querySelectorAll('[data-open] .dt')]
    if(!list.length)return
@@ -315,12 +359,16 @@ window.addEventListener('hashchange',()=>render(true))
 window.addEventListener('pagehide',()=>detail?.dispose())
 window.addEventListener('pageshow',e=>{if(e.persisted)render()})
 async function poll(){
+ if(screen==='playbooks'&&!document.hidden){
+   showPlaybookSeat(await getJSON('seat.json').catch(()=>null))
+   return
+ }
  if(isGuide(screen)||updating||document.hidden||s.busy||s.initial||dialog.open)return
  updating=true
  try {
    const previous=s.live
    await heartbeat(s)
-   if(isGuide(screen))return
+   if(isGuide(screen)||screen==='playbooks')return
    const seat=document.getElementById('seat')
    if(seat)seat.innerHTML=seatStatus(s)
    const summary=document.getElementById('latest-seat')

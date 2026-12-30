@@ -35,6 +35,11 @@ public interface SpeechBackend extends AutoCloseable {
 
     default void dtmf(String digit) {}
 
+    /** 仅排队时可用的退出键。人工桥接收到的按键不交给 AI。 */
+    default void heldDtmf(String digit) {}
+
+    default boolean hangupRequested() { return false; }
+
     default boolean usesTelephonePcm() {
         return false;
     }

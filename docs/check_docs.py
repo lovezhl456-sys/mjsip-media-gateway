@@ -70,9 +70,9 @@ def check_examples():
     # 对 Markdown 中的协议示例和命令只解析语法，不运行服务。
     examples = Counter()
     parser = shutil.which('bash')
-    for page in [DOCS / 'atd-cascade.md', DOCS / 'direct-local.md',
+    for page in [DOCS / 'atd-cascade.md', DOCS / 'playbooks.md', DOCS / 'direct-local.md',
                  DOCS / 'direct-relay.md', DEPLOY / 'README.md', DEPLOY / 'java-control.md', DEPLOY / 'optional-media.md', DEPLOY / 'experience.md',
-                 DEPLOY / 'ten-turn.md', DEPLOY / 'caller-evidence.md', DOCS / 'verification/README.md']:
+                 DEPLOY / 'ten-turn.md', DEPLOY / 'caller-evidence.md', DEPLOY / 'voice-test.md', DOCS / 'verification/README.md']:
         content = page.read_text(encoding='utf-8')
         for _, language, body in re.findall(
                 r'^(```|~~~)(json|bash)\n(.*?)^\1[ \t]*$', content, re.M | re.S):

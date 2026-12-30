@@ -214,7 +214,7 @@ public final class SessionManager implements SmartLifecycle {
                             .limit(direct.atdCapacity()).count() >= direct.atdCapacity()) {
                 throw unavailable("atd_capacity");
             }
-            if (mediaSlots.get() >= capacity) {
+            if (command.webSocket() == null && mediaSlots.get() >= capacity) {
                 throw unavailable("media_capacity");
             }
             if (sessions.size() >= maximumSessions) {
@@ -222,7 +222,7 @@ public final class SessionManager implements SmartLifecycle {
             }
             Setup entry = new Setup(id, callId, command, traceDestination, journal);
             entry.timing.mark("sip.setup.enqueued", 0);
-            mediaSlots.incrementAndGet();
+            if (entry.holdsMediaSlot) mediaSlots.incrementAndGet();
             sessions.put(id, entry);
             if (!callId.isEmpty()) {
                 callIndex.put(callId, entry);
@@ -268,7 +268,9 @@ public final class SessionManager implements SmartLifecycle {
         MediaSessionPort media;
         boolean mediaOpened = false;
         try {
-            media = mediaRuntime.open(new MediaSessionSpec(entry.id, command.remoteSdp(), queueFrames,
+            // 浏览器在原 WS 内交换 RTP。不给它另配 UDP 端口，也不把私有 SDP 交给 Media Core。
+            media = command.webSocket() != null ? command.webSocket()
+                    : mediaRuntime.open(new MediaSessionSpec(entry.id, command.remoteSdp(), queueFrames,
                     command.webRtc(), command.webRtc() != null && command.recordPeer(),
                     command.pairing() == null ? MediaSessionSpec.RecordingLeg.SINGLE :
                             command.pairing().startsWith("s-") ? MediaSessionSpec.RecordingLeg.STANDBY :
@@ -635,13 +637,14 @@ public final class SessionManager implements SmartLifecycle {
         private final Runnable job = () -> runSetup(this);
         private ScheduledFuture<?> timeout;
         private Stage stage = Stage.QUEUED;
-        private boolean holdsMediaSlot = true;
+        private boolean holdsMediaSlot;
         private volatile GatewaySession session;
 
         private Setup(String id, String callId, SessionCreateCommand command, String destination, CallJournal journal) {
             this.id = id;
             this.callId = callId;
             this.command = command;
+            this.holdsMediaSlot = command.webSocket() == null;
             this.journal = journal;
             String route = destination != null && destination.matches("99[0-9]{2}") ? destination : "default";
             timing = SessionManager.this.timing.call(id, route);

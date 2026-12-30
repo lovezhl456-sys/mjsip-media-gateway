@@ -7,6 +7,19 @@ import java.nio.ByteOrder;
 final class G711 {
     private G711() {}
 
+    /** 与电话线路相同的 Media Core 编码表，输入为小端 PCM16。 */
+    static byte[] encode(byte[] pcm, int type) {
+        if (pcm.length != 320 || (type != 0 && type != 8)) throw new IllegalArgumentException("G.711 frame");
+        byte[][] table = type == 0
+                ? org.restcomm.media.core.codec.g711.ulaw.EncoderData.muLawCompressTable
+                : org.restcomm.media.core.codec.g711.alaw.EncoderData.aLawCompressTable;
+        byte[] payload = new byte[160];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = table[pcm[i * 2 + 1] & 255][pcm[i * 2] & 255];
+        }
+        return payload;
+    }
+
     static byte[] decode(byte[] payload, int type) {
         ByteBuffer pcm = ByteBuffer.allocate(payload.length * 2).order(ByteOrder.LITTLE_ENDIAN);
         for (byte encoded : payload) {

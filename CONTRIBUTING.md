@@ -15,7 +15,7 @@
 ./scripts/mvnw verify
 ```
 
-Maven 校验依赖边界。两个模块均需有本次运行的 Surefire 结果，失败、错误、跳过均须为零。修改上行降噪库时，另按[可选媒体组件](docs/deployment/optional-media.md)运行原生测试。
+Maven 校验依赖边界。网关、文字组件、网页拨测组件均需有本次运行的 Surefire 结果，失败、错误、跳过均须为零。修改上行降噪库时，另按[可选媒体组件](docs/deployment/optional-media.md)运行原生测试。
 
 要求：
 

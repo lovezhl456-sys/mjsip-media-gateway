@@ -45,10 +45,11 @@ java scripts/CheckGatewayBuild.java --dependencies
 ./scripts/mvnw verify`),
   script('两种方式都要核对',`java scripts/CheckGatewayBuild.java
 java scripts/CheckSurefireReports.java components/llm/target/surefire-reports
+java scripts/CheckSurefireReports.java components/voice-test-ws/target/surefire-reports
 python3 -B docs/check_docs.py
 export ATD_GATEWAY_JAR="$PWD/target/mjsip-media-gateway-0.1.0-SNAPSHOT.jar"
 shasum -a 256 "$ATD_GATEWAY_JAR"`)
- ],'构建成功，两组报告有效，网关包含同一次构建的 voice-llm、控制类和 JDBC 驱动。保存完整 SHA-256。','先核对 Maven 仓路径、SDK 版本和媒体补丁。只更新文字组件后须重新整包，不要清理在用的 target/direct。'),
+ ],'构建成功，三组报告有效，网关包含同一次构建的 voice-llm、voice-test-ws、控制类和 JDBC 驱动。保存完整 SHA-256。','先核对 Maven 仓路径、SDK 版本和媒体补丁。只更新文字组件后须重新整包，不要清理在用的 target/direct。'),
  db:page('专库与额度','准备独立 MySQL 和模型配置','日常 9989 需要本机固定专库。独立部署可另选已有库。两种方式均需单独核对配置与权限。',dbDoc,[
   '仅首次空白部署执行 init。MYSQL_HOME 指向包含 bin/mysqld 和 bin/mysql 的安装目录。数据目录必须全新，父目录已存在。',
   script('新建本机专库 · 仅一次',`: "\${MYSQL_HOME:?指定 MySQL 安装根目录}"
@@ -94,7 +95,7 @@ python3.12 -B scripts/telephone/publish_daily.py \\
   --sha256 "$VERIFIED_SHA256" --allow-gpt`),
   '在 127.0.0.1:8790 的电话管理页解锁，按需启动中控。监督进程启动声音、判轮、承接语与 Java。日常接听与独立评测互斥，保持评测版本指针不变。'
  ],'运行发布号和摘要相符，experience 策略与本机承接语符合安装清单，合成回环和正式用量回执通过。','发布核验未通过时保留旧指针。核对 8790、专库绑定、评测是否占用，以及声学资源和承接语素材。'),
- site:page('追踪站点','发布语音中控网站','追踪使用受管日常入口和本机只读路由。静态说明独立可读，实时记录需要 Java 诊断服务。','docs/deployment/diagnostics.md',[
+ site:page('追踪站点','发布语音中控网站','诊断使用本机只读路由。语音测试通过单独的 WebSocket 路径拨打日常 9989，静态说明独立可读。','docs/deployment/diagnostics.md',[
   '新专库已建 atd_call_trace。原有专库由管理员核对 deploy/mysql/diagnostics.sql 并按实际账号授权。受管 Java 使用 MJSIP_ATD_DIAGNOSTICS=on、MJSIP_DIAGNOSTIC_RELEASE、mjsip_daily_gpt 和回环绑定，不能使用评测通道。',
   '在中控仓库中操作。SITE 是仓外专用站点目录，SEAT 是受管电话生成的 status.json，CONF 是待核对的配置输出。使用绝对路径和已存在的父目录，确保服务用户可读。',
   script('检查并暂存静态文件',`: "\${SITE:?站点目录}" "\${SEAT:?受管状态文件}" "\${CONF:?暂存配置}"
@@ -103,7 +104,10 @@ node console/tools/stage-site.mjs "$SITE" "$SEAT" "$CONF"`),
   '更新保留原有 archive。全新站点没有授权合成集时先准备空归档。不要导入真实来电。',
   script('仅首次空站点 · 不覆盖已有文件',`(umask 077
  mkdir -p "$SITE/archive" && set -C && printf '%s\\n' '{"calls":[]}' > "$SITE/archive/calls.json")`),
-  '只在首次接入或路由有变化时，把核对过的配置片段放入 8080 的本机 server，执行 nginx -t 通过后再执行 nginx -s reload。限制回环访问，保留同源与只读限制。',
+  '只在首次接入或路由有变化时，把核对过的配置片段放入 8080 的本机 server，执行 nginx -t 通过后再执行 nginx -s reload。限制回环和同源访问，保留诊断只读限制。',
+  '网页拨号需向 19792 的 /v1/voice-test/ws 转发 /voice-center/voice-test/ws。受管日常版默认启用。手动部署用 MJSIP_ATD_VOICE_TEST=true 启用，设 false 后重启可关闭。',
+  '业务剧本用独立的 api/playbooks 路径，写入只接受本机同源操作票。受管版给 Java 指定 MJSIP_PLAYBOOK_DIR，首次绑定 9988 的模拟流程。先演练，再发布。切换版本只影响新来电。可选人工坐席需要启用直连呼控。',
+  '在 8790 启动并确认 9989 可接听。点顶部「语音测试」，输入 9989，确认使用 GPT 及必要文字外发后点击拨打。麦克风授权仅在拨号时申请。挂断后可以查看本通诊断。',
   script('核对本机入口',`curl -q --noproxy '*' -fsS -o /dev/null http://127.0.0.1:8080/voice-center/
 curl -q --noproxy '*' -fsS -H 'X-Voice-Console: 1' -o /dev/null \\
   http://127.0.0.1:8080/voice-center/seat.json`)

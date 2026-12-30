@@ -18,8 +18,8 @@ fi
 jar_path="${ATD_GATEWAY_JAR:-target/direct/mjsip-media-gateway-direct.jar}"
 [[ -r "$jar_path" ]] || { echo '缺少 Java 中控制品，请参阅 docs/deployment/java-control.md。' >&2; exit 1; }
 entries="$(jar tf "$jar_path")"
-[[ "$entries" == *"/atd/control/JavaSpeechController.class"* && "$entries" == *"BOOT-INF/lib/voice-llm-"* && "$entries" == *"BOOT-INF/lib/mysql-connector-j-"* ]] || {
-    echo '指定制品未包含 Java 控制入口、文字模型组件或 MySQL 驱动。' >&2
+[[ "$entries" == *"/atd/control/JavaSpeechController.class"* && "$entries" == *"BOOT-INF/lib/voice-llm-"* && "$entries" == *"BOOT-INF/lib/voice-test-ws-"* && "$entries" == *"BOOT-INF/lib/mysql-connector-j-"* ]] || {
+    echo '指定制品缺少 Java 控制入口、文字模型、网页拨测组件或 MySQL 驱动。' >&2
     exit 1
 }
 export MJSIP_ATD_CONTROL=java SPEECH_MODE=external
@@ -52,4 +52,20 @@ if [[ "${MJSIP_ATD_ADDRESSEE:-off}" == on ]]; then args+=(-Dmjsip.atd.addressee=
 if [[ -n "${MJSIP_ATD_SPEAKER_PORT:-}" ]]; then
     args+=("-Dmjsip.atd.speakerPort=$MJSIP_ATD_SPEAKER_PORT")
 fi
-exec java ${args[@]+"${args[@]}"} -jar "$jar_path" '--gateway.routing.routes[9989].mode=atd-cascade'
+# 仅日常电话默认允许本机拨测。隔离评测或纯 JAR 启动不额外开放接入。
+voice_test="${MJSIP_ATD_VOICE_TEST:-}"
+if [[ -z "$voice_test" ]]; then
+    voice_test=false
+    if [[ "$MJSIP_ATD_DB_PROFILE" == mjsip_daily_gpt && -z "${MJSIP_ATD_TEST_PIN:-}${MJSIP_ATD_PROBE_CHANNEL:-}" ]]; then
+        voice_test=true
+    fi
+fi
+[[ "$voice_test" == true || "$voice_test" == false ]] || { echo 'MJSIP_ATD_VOICE_TEST 只能取 true 或 false' >&2; exit 2; }
+routes=('--gateway.routing.routes[9989].mode=atd-cascade')
+if [[ -n "${MJSIP_PLAYBOOK_DIR:-}" ]]; then
+    [[ "$MJSIP_PLAYBOOK_DIR" = /* ]] || { echo '剧本目录必须是绝对路径' >&2; exit 2; }
+    routes+=('--gateway.routing.routes[9988].mode=atd-cascade' '--gateway.routing.routes[9988].playbook=true'
+        "--gateway.playbooks.directory=$MJSIP_PLAYBOOK_DIR" '--gateway.playbooks.seed-number=9988')
+    if [[ -n "${MJSIP_PLAYBOOK_FILE:-}" ]]; then routes+=("--gateway.playbooks.seed-file=$MJSIP_PLAYBOOK_FILE"); fi
+fi
+exec java ${args[@]+"${args[@]}"} -jar "$jar_path" "${routes[@]}" "--gateway.voice-test.enabled=$voice_test"

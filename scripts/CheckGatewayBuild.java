@@ -109,11 +109,21 @@ class CheckGatewayBuild {
             return;
         }
         require(args.length == 0, "用法 java scripts/CheckGatewayBuild.java [--dependencies [本地仓目录 ...]]");
+        Path voice = Path.of("components/voice-test-ws/target/voice-test-ws-" + version + ".jar");
         Path model = Path.of("components/llm/target/voice-llm-" + version + ".jar");
         Path executable = Path.of("target/mjsip-media-gateway-" + version + ".jar");
-        try (var gateway = new JarFile(executable.toFile()); var component = new JarFile(model.toFile())) {
+        try (var gateway = new JarFile(executable.toFile()); var component = new JarFile(model.toFile());
+                var dial = new JarFile(voice.toFile())) {
             verifyJava21(gateway, CLASSES + JAVA);
             verifyJava21(component, MODEL);
+            verifyJava21(dial, "com/remond/voicetest/");
+            for (String name : List.of("VoiceDialog", "VoiceWriter", "MediaOffer", "RtpStream"))
+                require(dial.getEntry("com/remond/voicetest/" + name + ".class") != null, "拨测组件缺少 " + name);
+            require(gateway.getEntry(CLASSES + JAVA + "voicetest/VoiceTestSocket.class") != null
+                    && gateway.getEntry(CLASSES + JAVA + "media/WsRtpMediaSession.class") != null,
+                    "网关缺少拨测适配器");
+            require(Arrays.equals(Files.readAllBytes(voice), library(gateway,"voice-test-ws",version)),
+                    "网关中的拨测组件与本次构建结果不一致");
             var manifest = gateway.getManifest().getMainAttributes();
             require("org.springframework.boot.loader.launch.JarLauncher".equals(manifest.getValue("Main-Class"))
                     && "com.remond.speechgateway.SpeechGatewayApplication".equals(manifest.getValue("Start-Class")),
@@ -122,6 +132,12 @@ class CheckGatewayBuild {
             for (String name : List.of("AtdSpeechCall", "AtdComponents", "LegacySpeechChannel", "control/JavaSpeechController",
                     "control/DetectorEvents", "inference/LoopbackInference", "store/MysqlVoiceStore"))
                 require(gateway.getEntry(ATD + name + ".class") != null, "网关缺少 " + name);
+            for (String name : List.of("playbook/CallFlow", "playbook/PlaybookCompiler", "web/PlaybookController",
+                    "playbook/runtime/LivePlaybook", "playbook/store/PlaybookCatalog"))
+                require(gateway.getEntry(CLASSES + JAVA + name + ".class") != null, "缺少剧本组件 " + name);
+            for (String sample : List.of("service", "orders"))
+                require(gateway.getEntry(CLASSES + "playbooks/" + sample + ".yaml") != null, "缺少剧本样例 " + sample);
+            library(gateway, "snakeyaml", null);
             require(component.getEntry(MODEL + "LanguageModel.class") != null
                     && component.getEntry(MODEL + "chat/ChatCompletionsModel.class") != null,
                     "独立文字组件缺少接口或实现");
@@ -138,6 +154,6 @@ class CheckGatewayBuild {
             library(gateway, "httpclient", property("pom.xml", "properties/httpclient.version"));
             library(gateway, "jackson-databind", null);
         }
-        System.out.println("独立文字组件与网关完全一致，已核对 Java 21 字节码、ATD、兼容入口、MySQL 驱动和媒体依赖。");
+        System.out.println("文字和拨测组件均与网关一致，已核对 Java 21 字节码、ATD、兼容入口、MySQL 驱动和媒体依赖。");
     }
 }

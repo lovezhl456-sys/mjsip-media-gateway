@@ -102,6 +102,16 @@ public final class ReplyPolicy {
         return intent!=BusinessIntent.Cancellation.NONE && intent!=BusinessIntent.Cancellation.CANCEL;
     }
 
+    /** 已编译话术只由 Java 控制入口提交。与外部模型请求和自由文本分开授权。 */
+    public Plan playbook(String line) {
+        if (line == null || line.isBlank() || line.length() > 256 || !SpeechSegments.hasWords(line)
+                || line.matches("(?s).*[\\p{Cntrl}<>].*"))
+            throw new IllegalArgumentException("无效的剧本话术");
+        return new Plan(new Snapshot(List.of(), CallerTask.from(null), "zh", "", SpokenFormat.parse(""),
+                false, SpeechSegments.Rate.NORMAL, true, false, line, RetiredPreferences.EMPTY,
+                false, false, AfterApproval.WHOLE));
+    }
+
     public Plan plan(Map<String,Object> request) {
         String question = text(request.get("text"));
         if (question.isBlank()) throw new IllegalArgumentException("empty user message");

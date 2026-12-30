@@ -85,7 +85,7 @@ def database():
 
 
 @contextmanager
-def gateway(jar, db, detector_port, speech_port, model_port):
+def gateway(jar, db, detector_port, speech_port, model_port, *, playbook=None):
     env = {k: os.environ[k] for k in ("PATH", "JAVA_HOME", "HOME", "LANG", "TMPDIR") if k in os.environ}
     http = private_port()
     sip = private_port(socket.SOCK_DGRAM)
@@ -98,6 +98,10 @@ def gateway(jar, db, detector_port, speech_port, model_port):
                RTP_MIN_PORT=str(media), RTP_MAX_PORT=str(media+11), ATD_GATEWAY_JAR=str(jar.resolve()),
                MJSIP_ATD_PORT=str(detector_port), MJSIP_SPEECH_PORT=str(speech_port),
                MJSIP_ATD_ALLOW_LOCAL_LLM="true", MJSIP_ATD_TEST_PIN=hashlib.sha256(binding.encode()).hexdigest())
+    if playbook is not None:
+        import json
+        env.update(MJSIP_PLAYBOOK_DIR=str(db.directory / "playbooks"),
+                   SPRING_APPLICATION_JSON=json.dumps({"gateway": playbook}))
     log = db.directory / "gateway.log"
     # 只有 Java 子进程加载本次新库的网关口令。管理脚本独立通过本次的 Unix socket 操作。
     with log.open("wb") as output:
@@ -107,7 +111,10 @@ def gateway(jar, db, detector_port, speech_port, model_port):
         try:
             def ready():
                 if proc.poll() is not None:
-                    raise RuntimeError("Java 网关启动失败，请检查测试制品和 JDK 21")
+                    issues = [row for row in log.read_text(errors="ignore").splitlines()
+                              if "Caused by:" in row and not any(word in row.lower() for word in
+                              ("password", "token", "secret", "key", "credential"))]
+                    raise RuntimeError("Java 网关启动失败，请检查测试制品和 JDK 21", issues[-2:])
                 try:
                     with urlopen(address + "/healthz", timeout=1) as response:
                         return response.status == 200

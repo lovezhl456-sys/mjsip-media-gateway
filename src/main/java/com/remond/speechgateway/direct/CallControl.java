@@ -2,6 +2,7 @@ package com.remond.speechgateway.direct;
 
 import com.remond.speechgateway.config.DirectPolicy;
 import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.playbook.runtime.SeatAccess;
 import com.remond.speechgateway.service.GatewaySession;
 import com.remond.speechgateway.service.SessionManager;
 import com.remond.speechgateway.sip.DirectDirectory;
@@ -33,7 +34,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/v1/direct")
 @ConditionalOnProperty(prefix = "gateway.direct", name = {"enabled", "control-enabled"}, havingValue = "true")
-public final class CallControl {
+public final class CallControl implements SeatAccess {
     private static final int WORKERS = 8;
     private static final int LIMIT = 32;
     private final SessionManager sessions;
@@ -77,6 +78,11 @@ public final class CallControl {
         }
         final String route;
         volatile boolean cancelled;
+        java.util.function.BiConsumer<String, String> observer;
+
+        void notifyFlow(String state, String reason) {
+            if (observer != null) observer.accept(state, reason);
+        }
         GatewaySession leg;
         SessionManager.Setup browserSetup;
         volatile GatewaySession ready;
@@ -154,6 +160,25 @@ public final class CallControl {
             @RequestBody Dial request) {
         authorize(key);
         return submit(source(id), request.target(), directory.bridgeRoute());
+    }
+
+    @Override public boolean available() {
+        return directory.playbookSeat() != null && !directory.playbookSeat().isEmpty();
+    }
+
+    /** 内部只允许已登记的本地坐席。控制接口原有的鉴权、队列与桥接条件不变。 */
+    @Override public synchronized Runnable request(String id, java.util.function.BiConsumer<String, String> observer) {
+        if (!available()) throw new IllegalStateException("未启用坐席");
+        String seat = directory.playbookSeat();
+        var view = submit(source(id), seat, directory.bridgeRoute(), seat.equals(assistanceSeat()));
+        Job job = jobs.get(view.id());
+        job.observer = observer;
+        job.notifyFlow("queued", "requested");
+        return () -> {
+            synchronized (CallControl.this) {
+                if (jobs.get(job.id) == job && !"bridged".equals(job.state)) job.cancelled = true;
+            }
+        };
     }
 
     private View submit(GatewaySession origin, String target, String route) {
@@ -303,6 +328,7 @@ public final class CallControl {
             throw new ResponseStatusException(HttpStatus.CONFLICT);
         }
         job.state = "answering";
+        job.notifyFlow("answering", "claimed");
         transfers.publish(job.id, Map.of("state",job.state));
         job.ticket = UUID.randomUUID().toString();
         job.claimDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
@@ -468,6 +494,7 @@ public final class CallControl {
             } else if (occupied.stream().filter(id -> !directory.browser(id)).count() < WORKERS && sessions.hasAdmissionCapacity()
                     && directory.port(job.target) > 0 && occupied.add(job.target)) {
                 job.state = "dialing";
+                job.notifyFlow("answering", "dialing");
                 workers.execute(() -> run(job));
             }
         }
@@ -496,6 +523,7 @@ public final class CallControl {
             job.origin.bridgeTo(leg);
         }
         job.state = job.origin == null ? "connected" : "bridged";
+        job.notifyFlow("bridged", "media_connected");
         transfers.publish(job.id, Map.of("state",job.state));
     }
 
@@ -523,7 +551,15 @@ public final class CallControl {
                 reason = "resume_failed";
             }
         }
+        String outcome = "bridged".equals(job.state) ? "returned_to_ai" : job.cancelled ? "cancelled" : switch (reason) {
+            case "declined", "sip_603", "sip_403" -> "rejected";
+            case "sip_486", "sip_600" -> "busy";
+            case "queue_timeout", "no_response", "answer_timeout", "sip_408" -> "timeout";
+            case "cancelled" -> "cancelled";
+            default -> "unavailable";
+        };
         job.state = "ended";
+        job.notifyFlow(outcome, reason);
         transfers.publish(job.id, Map.of("state","active"));
         finished.put(job.id, job.view(reason));
         if (finished.size() > 128) finished.remove(finished.keySet().iterator().next());

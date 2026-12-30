@@ -17,6 +17,7 @@
     <packaging>pom</packaging>
     <modules>
         <module>components/llm</module>
+        <module>components/voice-test-ws</module>
         <module>src</module>
     </modules>
     <properties>

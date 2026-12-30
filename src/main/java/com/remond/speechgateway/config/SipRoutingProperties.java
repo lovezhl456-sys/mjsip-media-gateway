@@ -20,6 +20,9 @@ public record SipRoutingProperties(Map<String, Route> routes, Map<String, Profil
             if (!number.matches("[0-9]{1,20}") || route.mode() == null) {
                 throw new IllegalArgumentException("Invalid SIP route number or missing route mode");
             }
+            if (route.playbook() && route.mode() != SpeechSettings.Mode.ATD_CASCADE) {
+                throw new IllegalArgumentException("Playbook requires Java ATD route " + number);
+            }
             if (route.profile() != null && !profiles.containsKey(route.profile())) {
                 throw new IllegalArgumentException("Unknown profile for SIP route " + number);
             }
@@ -34,9 +37,14 @@ public record SipRoutingProperties(Map<String, Route> routes, Map<String, Profil
     }
 
     public record Route(SpeechSettings.Mode mode, String profile, Integer sampleRate, Boolean idleKeepalive,
-            Integer rtpTimeoutSeconds, boolean uplinkDenoise) {
+            Integer rtpTimeoutSeconds, boolean uplinkDenoise, boolean playbook) {
         @ConstructorBinding
         public Route {}
+
+        public Route(SpeechSettings.Mode mode, String profile, Integer sampleRate, Boolean idleKeepalive,
+                     Integer rtpTimeoutSeconds, boolean uplinkDenoise) {
+            this(mode, profile, sampleRate, idleKeepalive, rtpTimeoutSeconds, uplinkDenoise, false);
+        }
 
         public Route(SpeechSettings.Mode mode, String profile, Integer sampleRate, Boolean idleKeepalive,
                      Integer rtpTimeoutSeconds) {

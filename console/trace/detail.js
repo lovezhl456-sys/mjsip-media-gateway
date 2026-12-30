@@ -38,12 +38,12 @@ function turnCard(t,selected){
  const extra=num(t.ackAt)||num(t.ackSentAt)
  const heardOnly=extra&&num(t.ackAt)&&!num(t.replyAt)&&!t.answer
  const heard=t.answerSource==='asr'
- const caller=t.questionSource==='script'?'合成脚本':'正式转写'
- const bot=heard?(t.includesAck?'辅助转写 · 含承接语':'实收辅助转写'):t.answerSource==='sent'?'已发完整分句':t.answer?'参考文字':''
+ const caller=t.questionSource==='scene'?'场景':t.questionSource==='script'?'合成脚本':'正式转写'
+ const bot=t.answerSource==='receipt'?'发送回执':heard?(t.includesAck?'辅助转写 · 含承接语':'实收辅助转写'):t.answerSource==='sent'?'已发完整分句':t.answer?'参考文字':''
  const line=extra?`<div class="cue">${icon('wave',13)} 承接语 · ${num(t.ackAt)?'实收':'发出'} ${stamp(t.ackAt??t.ackSentAt)}${heardOnly&&t.heardText?'　'+esc(t.heardText):''}</div>`:''
  return `<button class="turn ${selected?'current':''}" data-turn-choice="${t.turn}" aria-pressed="${selected}">
    <div class="turn-head"><b>${t.turn?'第 '+t.turn+' 轮':'本通电话'}</b>${flag(t.issue.type)}<span class="grow"></span><small>${waitName(t)} ${waitLabel(t)}</small></div>
-   ${speaker('来电人','person',t.question||'无正式转写',t.question?caller:'')}
+   ${speaker(t.questionSource==='scene'?'剧本':'来电人','person',t.question||'无正式转写',t.question?caller:'')}
    ${line}
    ${speaker('语音助手','bot',t.answer||blankAnswer(t),bot,true)}
    ${t.truncated?'<div class="warning-text">录音结束时仍有声音，尾句可能不完整</div>':''}
@@ -92,13 +92,15 @@ export function toolbar(c,s,near,t=c.peek){
    </div></div>`
 }
 export function detailView(c,t,s,opt,near){
- const header=`<div id="detail-bar">${toolbar(c,s,near,t)}</div>`
+ const link=c.playbook?.run?`<aside class="notice">剧本 ${esc(c.playbook.book)} · v${c.playbook.version}　仅显示场景和发送凭据。
+   ${c.status==='live'?'挂机后可查看运行记录。':`<a class="text" href="#playbooks?run=${esc(c.playbook.run)}">查看剧本轨迹 ${icon('arrow',15)}</a>`}</aside>`:''
+ const header=`<div id="detail-bar">${toolbar(c,s,near,t)}</div>${link}`
  if(!t)return header+`<div class="ledger-layout">${metadata(c,s)}<div class="panel pad"><h2>${esc(c.issue.headline)}</h2><p>${esc(c.issue.detail)}</p></div></div>`
  const hint=c.dropped?`<aside class="notice warn">${icon('alert')} 本通有 ${c.dropped} 个事件未能保存，缺失证据请谨慎判读。</aside>`:c.status==='live'?'<aside class="notice">通话进行中，挂断后将自动补齐。<button class="text" data-action="refresh">刷新</button></aside>':''
  return header+hint+`<div id="verdict">${verdict(c,t,s)}</div>
  <div class="trace-layout">
   <div class="trace-left">
-   <section class="panel conversation"><div class="panel-title"><h2>历史对话 <small>${c.turns.length} 轮</small></h2>
+   <section class="panel conversation"><div class="panel-title"><h2>${c.playbook?'剧本播报':'历史对话'} <small>${c.turns.length} 轮</small></h2>
     <span>选择轮次查看链路</span></div>
     <div id="turns">${transcript(c,t)}</div>
    </section>

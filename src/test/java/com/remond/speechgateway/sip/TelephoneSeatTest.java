@@ -8,6 +8,27 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TelephoneSeatTest {
+    @Test void browserCannotClaimAProbeOrOutdatedAdmission(@TempDir Path root) throws Exception {
+        var local=new java.net.InetSocketAddress("127.0.0.1",8080);
+        var marker=Files.writeString(root.resolve("ready"),"a".repeat(32));
+        var seat=new TelephoneSeat(marker.toString(),"",true);
+        assertEquals(503,seat.admitBrowser(this,local));
+        assertEquals(403,new TelephoneSeat(null,"b".repeat(32),true).admitBrowser(this,local));
+        assertEquals(403,new TelephoneSeat(null).admitBrowser(this,local));
+        Files.writeString(marker,"open");
+        assertEquals(403,seat.admitBrowser(this,new java.net.InetSocketAddress("192.0.2.1",8080)));
+        assertEquals(0,seat.admitBrowser(this,local));
+        var release=new java.util.concurrent.CompletableFuture<Void>();
+        seat.releaseAfter(this,release);
+        assertEquals(486,seat.claim(new Object(),"127.0.0.1:40000",""));
+        release.complete(null);
+        assertEquals(0,seat.claim(this,"127.0.0.1:40000",""));
+        assertEquals(486,seat.admitBrowser(new Object(),local));
+        seat.release(this);
+        Files.setLastModifiedTime(marker,FileTime.fromMillis(System.currentTimeMillis()-9000));
+        assertEquals(503,seat.admitBrowser(this,local));
+    }
+
     @Test void onlyAnAuthenticatedChannelIsASyntheticCheck(@TempDir Path root) throws Exception {
         String supplied="c".repeat(32), address="127.0.0.1:40000";
         var marker=Files.writeString(root.resolve("admit"),"open");

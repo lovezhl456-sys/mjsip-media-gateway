@@ -173,9 +173,9 @@ class Text(Muted, ProviderFixture):
 
 
 class Services:
-    def __init__(self, stack):
+    def __init__(self, stack, *, inference=Inference):
         self.servers = []
-        for handler in (Detector, Inference, Text):
+        for handler in (Detector, inference, Text):
             server = stack.enter_context(ThreadingHTTPServer((HOST, private_port()), handler))
             threading.Thread(target=server.serve_forever, args=(.05,), daemon=True).start()
             stack.callback(server.shutdown)

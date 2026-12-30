@@ -82,6 +82,21 @@ final class ReplyController {
         active.request=text.start(id,draft,key.plan.messages(),active,generation,revision);
     }
 
+    void prompt(long id, long generation, String line) {
+        if (id <= committed) throw new IllegalStateException("提示编号过期");
+        var key = new Key(id, generation, 0, policy.playbook(line));
+        replace(id);
+        committed = id;
+        spent = null;
+        active = new Job(key, true);
+        active.authorize();
+        events.mark("reply.local", id);
+        for (String segment : key.plan.localReply().split("(?<=[。？！!?])(?=[^。？！!?\\s])")) {
+            active.audio.approve(segment);
+        }
+        events.send(Map.of("type", "reply.done", "id", id, "finish", "stop"));
+    }
+
     boolean awaitingText(long id,long generation) {
         return active!=null && active.authorized && active.key.id==id && active.key.generation==generation
                 && !active.first && active.finish==null && active.request!=null && active.request.awaitingText();

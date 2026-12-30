@@ -10,7 +10,7 @@ export const dateTime=(v,year=false)=>num(v)?localDate(v).slice(year?0:5)+' '+cl
 export const duration=v=>num(v)?stamp(v).slice(0,-4):'—'
 export const shortId=c=>c.source==='archive'?c.scenario+' · '+c.arm:c.id.replace(/^ledger-/,'').slice(0,8)
 export const callLink=(c,t=c.focus)=>'#call/'+encodeURIComponent(c.id)+(t?'?turn='+t:'')
-export const sourceTag=c=>`<span class="source ${c.fixture?'fixture':c.source}">${sourceName(c)}</span>`
+export const sourceTag=c=>`<span class="source ${c.fixture?'fixture':c.source}">${c.playbook?'业务剧本':sourceName(c)}</span>`
 export const flag=(type,txt='')=>`<span class="tag ${tone(type)}"><i></i>${esc(txt||statusTitle(type))}</span>`
 export const tool=(act,name,label,more='',txt='',cls='')=>`<button type="button" class="btn ${txt?'':'square'} ${cls}" data-action="${act}" title="${esc(label)}" aria-label="${esc(label)}" ${more}>${icon(name)}${esc(txt)}</button>`
 export const options=(choices,active)=>choices.map(x=>{const [v,name]=Array.isArray(x)?x:[x,x];return `<option value="${esc(v)}" ${String(v)===String(active)?'selected':''}>${esc(name)}</option>`}).join('')

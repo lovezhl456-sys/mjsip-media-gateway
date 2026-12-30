@@ -69,8 +69,7 @@ public final class SipUdpServer implements SmartLifecycle {
         return directory == null ? METHODS : new String[]{"INVITE", "ACK", "CANCEL", "BYE", "OPTIONS", "REGISTER"};
     }
 
-    private final TelephoneSeat telephoneSeat=new TelephoneSeat(System.getenv("MJSIP_ATD_ADMISSION_FILE"),
-            System.getenv().getOrDefault("MJSIP_ATD_PROBE_CHANNEL",""));
+    private final TelephoneSeat telephoneSeat;
     private final SessionManager sessions;
     private final GatewayProperties properties;
     private final SipRoutingProperties routing;
@@ -90,6 +89,11 @@ public final class SipUdpServer implements SmartLifecycle {
     }
 
     @Autowired
+    SipUdpServer(SessionManager sessions, GatewayProperties properties, SipRoutingProperties routing,
+            TelephoneSeat seat) {
+        this(sessions,properties,routing,SIGNALING_BACKLOG,CallJournal::begin,seat);
+    }
+
     public SipUdpServer(SessionManager sessions, GatewayProperties properties, SipRoutingProperties routing) {
         this(sessions, properties, routing, SIGNALING_BACKLOG);
     }
@@ -101,6 +105,12 @@ public final class SipUdpServer implements SmartLifecycle {
 
     SipUdpServer(SessionManager sessions, GatewayProperties properties, SipRoutingProperties routing,
             int signalingBacklog, JournalSource journals) {
+        this(sessions,properties,routing,signalingBacklog,journals,new TelephoneSeat(false));
+    }
+
+    private SipUdpServer(SessionManager sessions, GatewayProperties properties, SipRoutingProperties routing,
+            int signalingBacklog, JournalSource journals, TelephoneSeat telephoneSeat) {
+        this.telephoneSeat = telephoneSeat;
         this.sessions = sessions;
         this.properties = properties;
         this.routing = routing;
@@ -311,7 +321,7 @@ public final class SipUdpServer implements SmartLifecycle {
                 received.refuse(488, null);
                 return;
             }
-            if ("9989".equals(destination) && route!=null
+            if (route!=null && ("9989".equals(destination) || route.playbook())
                     && route.mode()==com.remond.speechgateway.provider.openai.SpeechSettings.Mode.ATD_CASCADE) {
                 var channel=request.getHeader("X-Mjsip-Test-Channel");
                 String supplied=channel==null ? "" : channel.getValue().trim();
@@ -536,14 +546,15 @@ public final class SipUdpServer implements SmartLifecycle {
                 lastRtpNanos = now;
             }
             boolean speechUnavailable = session.speechStatus().state() == SpeechStatus.State.UNAVAILABLE;
-            if ((!session.isActive() || speechUnavailable || now - lastRtpNanos >= timeout) && dialog.canSendBye()) {
+            boolean finished = session.hangupRequested();
+            if ((!session.isActive() || finished || speechUnavailable || now - lastRtpNanos >= timeout) && dialog.canSendBye()) {
                 try {
                     dialog.bye();
                 } catch (RuntimeException error) {
                     LOGGER.warn("Failed to send SIP BYE for {}", callId, error);
                     dialog.terminate();
                 } finally {
-                    release(speechUnavailable ? "speech_unavailable" :
+                    release(finished ? "playbook_end" : speechUnavailable ? "speech_unavailable" :
                             now-lastRtpNanos>=timeout ? "rtp_timeout" : "session_inactive");
                 }
             }

@@ -1,6 +1,7 @@
 package com.remond.speechgateway.service;
 
 import com.remond.speechgateway.media.webrtc.WebRtcOffer;
+import com.remond.speechgateway.media.WsRtpMediaSession;
 import com.remond.speechgateway.domain.Codec;
 import com.remond.speechgateway.domain.TranslationLanguages;
 
@@ -16,7 +17,24 @@ public record SessionCreateCommand(
         boolean uplinkDenoise,
         WebRtcOffer webRtc,
         boolean recordPeer,
-        String pairing) {
+        String pairing,
+        WsRtpMediaSession webSocket) {
+
+    public SessionCreateCommand {
+        if (webSocket != null && (webRtc != null || pairing != null || recordPeer
+                || !webSocket.localRtpAddress().equals(remoteRtpAddress)
+                || !webSocket.offer().description().equals(remoteSdp)
+                || webSocket.offer().payloadType() != codec.payloadType())) {
+            throw new IllegalArgumentException("WS 与 UDP、WebRTC 传输不能混用");
+        }
+    }
+
+    public SessionCreateCommand(String sessionId, String callId, String remoteRtpAddress,
+            Codec codec, int modelSampleRate, String remoteSdp, TranslationLanguages languages,
+            String calledNumber, boolean uplinkDenoise, WebRtcOffer webRtc, boolean recordPeer, String pairing) {
+        this(sessionId, callId, remoteRtpAddress, codec, modelSampleRate, remoteSdp, languages,
+                calledNumber, uplinkDenoise, webRtc, recordPeer, pairing, null);
+    }
     public SessionCreateCommand(String sessionId, String callId, String remoteRtpAddress,
             Codec codec, int modelSampleRate, String remoteSdp, TranslationLanguages languages,
             String calledNumber, boolean uplinkDenoise, WebRtcOffer webRtc, boolean recordPeer) {

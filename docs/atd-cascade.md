@@ -1,6 +1,12 @@
 # Java 与 Fish ATD 级联接口
 
+[网页拨测协议](deployment/voice-test.md) `voice-test.v1` 用于浏览器与 Java 接入层之间的一通电话，文本为 SIP、受限播放事件或已启用剧本的通话按键，二进制为完整 G.711 RTP。它进入与原 SIP 电话相同的上行 PCM 接口。ATD、语音推理与原 Agent 的各自协议保持独立。
+
 [总体架构](architecture/README.md) · [判轮规则](architecture/turns.md) · [播放控制](architecture/playback.md) · [连接参数](deployment/configuration.md)
+
+## Java 剧本分机
+
+[业务剧本](playbooks.md)在 Java 控制模式下使用。原生电话继续协商 telephone-event，网页通话按键由本机连接按序递交。预备稿不修改场景，最终转写和按键才可更新输入。剧本批准固定话术，沿用合成队列、播放代次和分句回执，不增加 Python 协议或创建文字模型请求。接听前仍须核对推理、配置和额度。无剧本引用的分机继续使用原有回答策略。
 
 ## 可选 TEN 句末意见
 

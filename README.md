@@ -1,6 +1,6 @@
 # 语音中控 · MjSIP Media Gateway
 
-**把 SIP 来电接到语音 AI，用 Java 控制何时回答、何时让话。** 这个 Java 21 / Spring Boot 网关支持 SIP 软电话直连和 FreeSWITCH 转接。
+**把 SIP 来电接到语音 AI，用 Java 控制何时回答、何时让话。** 这个 Java 21 / Spring Boot 网关支持 SIP 软电话直连、浏览器语音测试和 FreeSWITCH 转接。
 
 用户说“我想改到周五……下午三点”时，中控可以先准备回答，听到补充内容后撤回旧稿。播报中听到“等一下”时，可以先暂停，确认用户要改口后再清掉旧回答。
 
@@ -8,10 +8,11 @@
 
 ## 整体架构
 
-下图以 **9989 分机的语音对话** 为例。MjSIP 处理接听和挂断，RestComm Media Core 收发音频。模型返回识别稿、判断或声音，Java 决定哪个回答可以播、何时停止，以及哪些已发分句进入下一轮对话。
+下图以 **SIP 电话拨打 9989** 为例。MjSIP 处理接听和挂断，RestComm Media Core 收发音频。模型返回识别稿、判断或声音，Java 决定哪个回答可以播、何时停止，以及哪些已发分句进入下一轮对话。
 
 ![整体架构。SIP 终端或 FreeSWITCH 接入 Java 中控，中控调用本机语音服务和文字模型，独立读写 MySQL 并向控制台提供诊断事件。](docs/architecture/gateway-overview.svg)
 
+- **浏览器拨测**走独立的 `voice-test.v1` 接口。一条 WebSocket 用文本帧传 SIP、二进制帧传完整 RTP 包。接通后与原生 SIP 共用接听席位、话轮控制和诊断，无需 FreeSWITCH。
 - **电话侧**按 20 ms 一帧收发 G.711 音频。下行播放期间，上行仍持续收音。
 - **模型侧**在本机执行语音识别、判轮和合成。此路径调用外部文字模型时，只提供所需文字与上下文。端到端实时语音模式有独立的数据路径。
 - **回执侧**区分“已生成”“已发出”和“对端听到了”。完整发出的分句才进入助手历史，接听端的实际听感还要用接收侧证据确认。
@@ -41,6 +42,8 @@ WebRTC VAD 标记起声和停声。TEN Q4 默认关闭，在 `guard` 模式下�
 | 能力 | 可以做什么 | 接入与实现 |
 | --- | --- | --- |
 | 电话接入 | 从 SIP 终端或 FreeSWITCH 接听来电，协商 PCMA / PCMU，接收 DTMF 按键 | [拨号计划示例](examples/freeswitch/dialplan-speech-gateway.xml) |
+| 网页通话 | 在语音中控打开「语音测试」，拨 9989 进行对话。启用剧本后也可拨 9988，使用语音或按键操作 | [网页拨测与协议](docs/deployment/voice-test.md) |
+| 业务剧本 | 用 9988 模拟查单、改约核对与转人工。编辑后可先模拟，再按分机发布或回退。已接通的电话保留原版本 | [剧本工作台](docs/playbooks.md) |
 | 语音与业务接入 | 由应用直接收发 PCM，接已有 ASR / TTS 和业务接口，或走双向实时语音模型 | [媒体与业务接口](CONTRACT.md) |
 | 多轮对话 | 区分续说、附和、改口和叫停，结合已播内容处理下一问 | [上下文与回答](docs/architecture/replies.md) |
 | 降低首声等待 | 按策略预连接、提前起草、预合成首段，在正文迟到时单独准备承接语 | [体验策略](docs/deployment/experience.md) |
@@ -55,6 +58,7 @@ WebRTC VAD 标记起声和停声。TEN Q4 默认关闭，在 `guard` 模式下�
 | 验证 SIP 和双向音频 | JDK 21、Maven 3.9、Python 3，无需云端密钥 | [构建与启动](#构建与启动)，运行合成回环 |
 | 接自己的语音应用 | 基础网关 + WebSocket 客户端，或配置级联与实时模型 | [基础网关](#基础网关) · [接口协议](CONTRACT.md) |
 | 跑图中的 9989 对话 | Java 中控、MySQL 8.4、本机推理环境与模型权重、文字模型出口 | [完整语音对话](#完整语音对话) |
+| 从浏览器试拨 | 同源控制台、回环代理、启用网页拨测的 Java 中控和麦克风权限 | [配置 9989 拨测](docs/deployment/voice-test.md) · [启用 9988 模拟业务](docs/playbooks.md) |
 | 接已有电话系统 | 已运行的网关和 FreeSWITCH 测试分机 | [拨号计划](examples/freeswitch/dialplan-speech-gateway.xml) · [接入速查](#接入与运维速查) |
 
 ### 交互预览

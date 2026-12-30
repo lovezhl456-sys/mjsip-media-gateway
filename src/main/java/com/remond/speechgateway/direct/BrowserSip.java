@@ -342,7 +342,7 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
                 boolean unavailable=status.state()==SpeechStatus.State.UNAVAILABLE;
                 if (unavailable && d.answered && d.rescue!=null)
                     unavailable=d.rescue.expired(status,now,control.assisting(d.session));
-                if (!d.session.isActive() || unavailable
+                if (!d.session.isActive() || d.session.hangupRequested() || unavailable
                         || (!d.answered && now >= d.deadline)
                         || (d.answered && now - d.mediaAt > TimeUnit.SECONDS.toNanos(timeout))) {
                     release(d);

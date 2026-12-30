@@ -8,6 +8,8 @@ import com.remond.speechgateway.media.FrameTimeline;
 import com.remond.speechgateway.media.FrameTimeline.Turn;
 import com.remond.speechgateway.media.PcmResampler;
 import com.remond.speechgateway.provider.SpeechBackend;
+import com.remond.speechgateway.playbook.FlowPort;
+import com.remond.speechgateway.playbook.runtime.LivePlaybook;
 import com.remond.speechgateway.provider.atd.control.CallFailure;
 import com.remond.speechgateway.provider.atd.ack.WaitingCue;
 import com.remond.speechgateway.provider.atd.ack.CuePlayback;
@@ -133,6 +135,9 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
     private long generation = 1, now, lastTick, listening;
     private boolean speechReady, detectorReady;
     private Answer answer;
+    private final LivePlaybook playbook;
+    private boolean answered;
+    private volatile boolean finishRequested;
     private long lastAnswerEnd=-1;
     private FailureNotice notice;
 
@@ -142,6 +147,8 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
     private static final class Answer {
         final long id;
         final String user;
+        long prompt;
+        String expected;
         final StringBuilder heard = new StringBuilder();
         long lastActivity = System.nanoTime();
         final SynthesisQueue synthesis = new SynthesisQueue();
@@ -156,14 +163,20 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
     }
 
     public AtdSpeechCall(AtdOptions options, HttpClient http, ObjectMapper json, Output output) {
-        this(options,http,json,output,PhoneEvidence.local(),true);
+        this(options,http,json,output,PhoneEvidence.local(),true,null);
+    }
+
+    public AtdSpeechCall(AtdOptions options, HttpClient http, ObjectMapper json, Output output, LivePlaybook playbook) {
+        this(options,http,json,output,PhoneEvidence.local(),true,playbook);
     }
 
     AtdSpeechCall(AtdOptions options, HttpClient http, ObjectMapper json, Output output, Monitor monitor) {
-        this(options,http,json,output,monitor,false);
+        this(options,http,json,output,monitor,false,null);
     }
 
-    private AtdSpeechCall(AtdOptions options,HttpClient http,ObjectMapper json,Output output,Monitor observer,boolean phone) {
+    private AtdSpeechCall(AtdOptions options,HttpClient http,ObjectMapper json,Output output,Monitor observer,boolean phone,
+                          LivePlaybook playbook) {
+        this.playbook = playbook;
         this.options = options;
         this.output = output;
         capture=phone && options.javaControl() && observer.binding().isEmpty()
@@ -173,6 +186,7 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
         detectRecipient=options.javaControl() && Boolean.getBoolean("mjsip.atd.addressee");
         caller=new CallerEvidence(options.javaControl(),this::activityMarker,this::dispatch,this::trace);
         try {
+            if (playbook != null) playbook.bind(new PlaybookPhone(), new PlaybookBooking());
             turnMode=TurnMode.configured(options);
             detectorOffline=turnMode==TurnMode.ASR;
             weak=new WeakSpeech(WeakSpeech.Mode.local());
@@ -181,10 +195,11 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
             stopCue=options.javaControl() && Boolean.getBoolean("mjsip.atd.responsivePause")
                     && AtdOptions.enabled("MJSIP_ATD_OVERLAP");
             trimFirst=options.javaControl() && Boolean.getBoolean("mjsip.atd.trimFirst");
-            waiting=options.javaControl() && Boolean.getBoolean("mjsip.atd.localAck")
+            waiting=playbook==null && options.javaControl() && Boolean.getBoolean("mjsip.atd.localAck")
                     ? WaitingCue.local(System.getenv("MJSIP_ATD_ACK_DIR"),json,this::dispatch).orElse(null) : null;
             ten=phone ? AtdComponents.ten(options,turnMode,System.getenv(),json,this::dispatch,this::trace) : null;
-            capture.policy(()->TurnFeatures.current(options,waiting,turnMode,ten));
+            // 测试分机不覆盖日常 9989 的生效策略快照。
+            if (playbook == null) capture.policy(()->TurnFeatures.current(options,waiting,turnMode,ten));
             boolean fast = AtdOptions.enabled("MJSIP_ATD_FAST");
             boolean latency = fast && AtdOptions.enabled("MJSIP_ATD_LATENCY");
             ahead=latency && options.prefetch() && AtdOptions.enabled("MJSIP_ATD_EARLY_QUESTION");
@@ -198,7 +213,7 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
             freshTail=verify && ahead && tailCheck;
             timing=new QuestionTiming(verify && ahead && Boolean.getBoolean("mjsip.atd.firstQuestion"),
                     verify && AtdOptions.enabled("MJSIP_ATD_EOT") && Boolean.getBoolean("mjsip.atd.measuredEnd"));
-            this.turns = new AtdTurns(this, options.prefetch(),
+            this.turns = new AtdTurns(this, playbook == null && options.prefetch(),
                     AtdOptions.enabled("MJSIP_ATD_EOT"), AtdOptions.enabled("MJSIP_ATD_OVERLAP"),
                     fast, latency, new AtdTurns.FollowUp(Boolean.getBoolean("mjsip.atd.earlyPause"),
                             Boolean.getBoolean("mjsip.atd.earlyRefresh"),
@@ -230,11 +245,12 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
             if (atd!=null) atd.connect(http,options.detector());
             boolean refresh=ahead && AtdOptions.enabled("MJSIP_ATD_FOLLOWUP_WARM");
             boolean retain=refresh && Boolean.getBoolean("mjsip.atd.retainWarm");
-            var settings=new VoiceChannel.Settings(options.instruction(),monitor.binding(),options.limit(),
-                    options.prefetch(),options.draftTts(),AtdOptions.enabled("MJSIP_ATD_OVERLAP"),
-                    fast && options.prefetch(),latency && options.prefetch(),
-                    latency && options.prefetch() && "on".equals(System.getenv("MJSIP_ATD_SHORT_FOLLOWUP")),
-                    refresh,retain,retain && Boolean.getBoolean("mjsip.atd.recheckWarm"));
+            boolean preload = playbook == null && options.prefetch();
+            var settings=new VoiceChannel.Settings(playbook == null ? options.instruction() : "",monitor.binding(),options.limit(),
+                    preload,playbook == null && options.draftTts(),AtdOptions.enabled("MJSIP_ATD_OVERLAP"),
+                    fast && preload,latency && preload,
+                    latency && preload && "on".equals(System.getenv("MJSIP_ATD_SHORT_FOLLOWUP")),
+                    refresh && preload,retain && preload,retain && preload && Boolean.getBoolean("mjsip.atd.recheckWarm"));
             dispatch(()->speech.open(settings));
             check=CHECKS.scheduleWithFixedDelay(()->dispatch(this::watch),1,1,TimeUnit.SECONDS);
             if (closed.get()) check.cancel(false);
@@ -244,6 +260,61 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
             throw setup;
         }
     }
+
+    /** 来电已 ACK 且推理就绪后才能开口。提示编号与语音窗口独立，二者共用播放代次。 */
+    private final class PlaybookPhone implements LivePlaybook.Phone {
+        @Override public void post(Runnable task) { dispatch(task); }
+
+        @Override public void speak(long id, String text) {
+            if (closed.get() || notice != null || finishRequested || generation != allowed.get()) return;
+            if (answer != null && !cancelOutput("playbook transition")) return;
+            long turn = 1_000_000L + id;
+            answer = new Answer(turn, "");
+            answer.prompt = id;
+            answer.expected = text;
+            speech.prompt(turn, generation, text);
+        }
+
+        @Override public void interrupt(long id) {
+            if (answer != null && answer.prompt == id) cancelOutput("playbook input");
+        }
+
+        @Override public void trace(String book, int version, String call, FlowPort.Event event) {
+            long turn = switch (event.event()) {
+                case "prompt", "prompt_revoked", "delivered" -> 1_000_000L + event.reference();
+                default -> 0;
+            };
+            if (capture.enabled()) capture.event("playbook", turn, now, "", Map.of(
+                    "book", book, "version", version, "run", "p-" + call, "scene", event.scene(),
+                    "event", event.event(), "target", event.target(), "detail", event.detail(),
+                    "sequence", event.sequence(), "generation", generation, "reference", event.reference()));
+        }
+
+        @Override public void finish() { finishRequested = true; }
+    }
+
+    @Override public void answered() {
+        if (playbook != null) dispatch(() -> {
+            answered = true;
+            telephone = true;
+            if (status == SpeechStatus.READY) playbook.answered();
+        });
+    }
+
+    @Override public void dtmf(String digit) {
+        if (playbook != null) dispatch(() -> {
+            if (!answered || notice != null || finishRequested || generation != allowed.get()) return;
+            // 按键优先于已经开启但尚未正式采纳的口述窗口，旧 ASR 定稿不能重复查询。
+            turns.reset(now);
+            playbook.key(digit);
+        });
+    }
+
+    @Override public void heldDtmf(String digit) {
+        if (playbook != null && "*".equals(digit)) dispatch(() -> playbook.key(digit));
+    }
+
+    @Override public boolean hangupRequested() { return finishRequested; }
 
     private void dispatch(Runnable task) {
         if (closed.get()) return;
@@ -470,6 +541,7 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
                 monitor.trace(turnMode==TurnMode.ASR ? "asr_only" : "dual_turn",0,now,0);
             status = SpeechStatus.READY;
             monitor.ready();
+            if (answered && playbook != null) playbook.answered();
         }
     }
 
@@ -494,7 +566,7 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
         }
         switch (type) {
             case "ready" -> {
-                if (options.draftTts() && !obj.path("draft_tts").asBoolean(false))
+                if (playbook == null && options.draftTts() && !obj.path("draft_tts").asBoolean(false))
                     trace("draft_audio_unavailable",now);
                 speechReady = true;
                 ready();
@@ -827,7 +899,8 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
         if (frame.sentence()!=null) {
             active.heard.append(frame.sentence());
             monitor.event("text.delta",active.id,frame.sentence());
-            if (capture.enabled()) capture.event("sentence_sent",active.id,now,frame.sentence(),Map.of("generation",generation));
+            if (capture.enabled()) capture.event("sentence_sent",active.id,now,
+                    playbook == null ? frame.sentence() : "",Map.of("generation",generation));
             trace("sentence_sent",now);
         }
         completeIfDrained();
@@ -882,12 +955,17 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
         if (interrupted) speech.cancel(old.id,false);
         else speech.retire(old.id);
         lastAnswerEnd=!interrupted && old.started ? now : -1;
-        dialogue.finished(old.user,old.heard.toString(),interrupted,old.evidence.contentSent());
+        if (playbook == null) dialogue.finished(old.user,old.heard.toString(),interrupted,old.evidence.contentSent());
         if (interrupted) monitor.trace("queue_cleared",now,now,old.id);
         else if (old.started) capture.mark("reply_done",old.id,now);
         capture.mark("utt_end",old.id,now);
         if (!detectorOffline && old.playing()) atd.send(Map.of("type","playing","value",false));
         if (old.started) monitor.event(interrupted?"cancel":"done",old.id,"");
+        if (playbook != null && old.prompt != 0) {
+            if (!interrupted && old.soundSent && old.expected.contentEquals(old.heard)
+                    && generation == allowed.get() && !closed.get()) playbook.sent(old.prompt);
+            else playbook.interrupted(old.prompt);
+        }
     }
 
     @Override public boolean replying() { return answer!=null; }
@@ -940,6 +1018,7 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
     @Override public void listen(long epoch, long fromMs) {
         if (telephone) FrameTimeline.decision(traceTag,Turn.LISTEN,epoch,now);
         listening = epoch;
+        if (playbook != null) playbook.beginSpeech();
         if (telephone) caller.begin(epoch,answer==null && dialogue.initial());
         if (capture.enabled()) capture.event("listen",epoch,now,"",Map.of("fromMs",fromMs,"weak",false,"overlap",audible()));
         speech.listen(epoch,fromMs,audible(),false);
@@ -947,6 +1026,7 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
 
     @Override public void listenWeak(long epoch, long fromMs) {
         listening=epoch;
+        if (playbook != null) playbook.beginSpeech();
         if (telephone) caller.begin(epoch,false);
         if (capture.enabled()) capture.event("listen",epoch,now,"",Map.of("fromMs",fromMs,"weak",true,"overlap",true));
         speech.listen(epoch,fromMs,true,true);
@@ -986,12 +1066,16 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
     }
 
     @Override public void prepare(long epoch, String text) {
+        if (playbook != null) return;
         if (telephone) FrameTimeline.decision(traceTag,Turn.DRAFT,epoch,now);
         trace("draft",now);
         call(Action.PREPARE,epoch,text,false);
     }
 
-    @Override public void waitForUser() { dialogue.pause(); }
+    @Override public void waitForUser() {
+        if (playbook != null) playbook.paused();
+        else dialogue.pause();
+    }
 
     @Override public void discard(long epoch) {
         if (telephone) FrameTimeline.decision(traceTag,Turn.WITHDRAW,epoch,now);
@@ -1010,6 +1094,13 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
     private void commit(long epoch,String text,boolean reuse,boolean measurementConflict) {
         if (generation != allowed.get() || closed.get()) return;
         if (telephone) caller.accepted(epoch,text,!measurementConflict,now);
+        if (playbook != null) {
+            if (capture.enabled()) capture.event("commit",epoch,now,"",Map.of("generation",generation));
+            if (telephone) FrameTimeline.decision(traceTag,Turn.COMMIT,epoch,now);
+            if (answer != null && !cancelOutput("playbook speech")) return;
+            playbook.commit(measurementConflict ? "" : text);
+            return;
+        }
         output.transcript(generation,text);
         if (telephone) FrameTimeline.decision(traceTag,Turn.COMMIT,epoch,now);
         answer = new Answer(epoch,text);
@@ -1085,6 +1176,7 @@ public final class AtdSpeechCall implements SpeechBackend.MeasuredInput, AtdTurn
         try {
             var timer=check;
             if (timer!=null) timer.cancel(false);
+            if (playbook != null) playbook.close();
             onsetTimer.close();
             caller.close();
             if (ten!=null) ten.close();

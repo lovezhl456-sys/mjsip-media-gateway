@@ -7,7 +7,8 @@ import java.util.regex.Pattern;
 final class DiagnosticText {
     private DiagnosticText() {}
     private static final Set<String> LABELS=Set.of("reason","stage","phase","type","status","outcome","mode",
-            "action","trigger","codec","source","state","finish","preview","intent","code","tokenType");
+            "action","trigger","codec","source","state","finish","preview","intent","code","tokenType",
+            "book","scene","target","event","detail","run");
     private static final Pattern SECRET=Pattern.compile(
             "(?iu)密码|口令|密钥|验证码|身份证|护照|银行卡|信用卡|手机号|家庭住址|收件地址|地址是|我叫|我是.{1,12}本人|"
             + "收件人|账号|帐号|开户行|社保卡|诊断书|病历|token|bearer|pass(word|code)|secret|api[ _-]?key|sk-");

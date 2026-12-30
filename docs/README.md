@@ -1,5 +1,9 @@
 # Java 语音中控与 Fish ATD
 
+[业务剧本](playbooks.md) · 9988 语音和按键查单、预约确认、坐席、模拟与版本切换。
+
+[网页语音测试](deployment/voice-test.md) · 9989 浏览器拨号、私有 SIP/RTP 传输、接听状态与返听时延。
+
 [来电人声、通内声纹、受话人判断和叠说对照](deployment/caller-evidence.md)
 
 **Java 控制一通电话从接听到挂断的全过程。** Fish ATD 返回语音标签，Java 结合识别文字决定何时回答、何时让话。Java 模式下，Python 只运行四个本机模型，文字调用通过独立组件完成，模型配置与费用由中控专用 MySQL 管理。原双 WebSocket 通道保留兼容能力。

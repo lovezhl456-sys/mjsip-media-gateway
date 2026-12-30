@@ -69,7 +69,7 @@ details[open].technical summary{color:var(--accent)}
 <body>
 <main id="top">
 <header>
-<div class="meta"><b>通话架构　/　9989 本机直连</b><span>SIP / WebRTC　·　ATD CASCADE</span></div>
+<div class="meta"><b>通话架构　/　9989 本机直连</b><span>SIP / WebRTC / WS　·　ATD CASCADE</span></div>
 <h1>Java 语音中控与 Fish ATD 如何配合</h1>
 <p>Java 掌握话轮、识别窗口、文字请求、预算和播放权。Python 只做本机模型推理。来电人插话时，Java 依据已发出的内容决定暂停、撤销或重新回答。</p>
 <p>可选的 WebRTC VAD 标记上行人声。短稿与 ATD 一起支持提前暂停。CAM++ 比较通内声音，Java 结合已播内容判断话说给谁。VoxLock 只供离线对照。TEN Q4 可选复核本机短稿，只有未完句能申请一次额外等待，提交权仍在 Java。</p>
@@ -130,7 +130,7 @@ details[open].technical summary{color:var(--accent)}
 <path d="M48 332 H180" stroke="var(--rule)" stroke-width="1" fill="none"/>
 <text x="114" y="362" font-family="var(--sans)" font-size="16" font-weight="600" text-anchor="middle" letter-spacing="0" fill="var(--ink)">SIP 电话</text>
 <text x="114" y="390" font-family="var(--sans)" font-size="15" font-weight="600" text-anchor="middle" letter-spacing="0" fill="var(--ink)">WebRTC 浏览器</text>
-<text x="114" y="416" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">两种直连入口</text>
+<text x="114" y="416" font-family="var(--sans)" font-size="13" font-weight="500" text-anchor="middle" letter-spacing="0" fill="var(--muted)">单 WS 拨测</text>
 <rect x="316" y="152" width="208" height="320" rx="8" fill="var(--surface)" stroke="var(--muted)" stroke-width="1.4"/>
 <text x="340" y="188" font-family="var(--sans)" font-size="18" font-weight="650" text-anchor="start" letter-spacing="0" fill="var(--ink)">直连接入与媒体</text>
 <text x="340" y="214" font-family="var(--mono)" font-size="13" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--muted)">MjSIP · Media Core</text>
@@ -199,6 +199,8 @@ details[open].technical summary{color:var(--accent)}
 <article><h3>WebRTC 浏览器</h3><p>浏览器通过 SIP over WebSocket 协商，音频走 ICE Lite 和 DTLS-SRTP。浏览器与电话共用会话索引和媒体资源。开启 9989 的 SIP 路由不会自动开放浏览器。</p></article>
 <article><h3>人工坐席</h3><p>Java 先保持原通话并隔离旧答，待坐席媒体就绪再双向桥接。人工语音不进入 AI 的正常识别链路。退回 AI 时换一个播放代次并重新划定收音边界。</p></article>
 </div>
+<p class="ex"><strong>9988 业务剧本。</strong> 来电固定已发布的版本。Java 消费正式转写、电话按键和独立超时。查单与预约回执经后台返回，旧结果不能抢回播放权。完整分句发完才推进后续步骤。转接等待实际桥接，人工通话结束可恢复原场景。发布与回退只切换新来电。</p>
+<p class="ex"><strong>网页语音测试。</strong> 在 8080 站点拨打 9989 时，<code>voice-test.v1</code> 在同一条 WebSocket 交错传输 SIP 和完整 RTP。独立组件与 Java 网关共用席位、判轮和播放授权，不占用 UDP 媒体端口。打断后按代次清除待播放音频。诊断分别记录网络发送与浏览器渲染。</p>
 <p class="ex"><strong>可选统一模型入口。</strong> 9989 可以经同一回环端口连接独立检测器、两种识别模型、Kokoro 和 GPT。日常电话默认 GPT-6 Luna，固定评测使用 GPT-5.4 mini。语音留在本机，文字经授权交给 GPT。日常和评测共用每天 50 美元。连接检测器时先核对 <code>atd-detector/1</code> 首帧，语音推理使用 <code>atd-inference/1</code>。Java 持有单席、计费快照与播放权。旧兼容事件流不能直接接入。</p>
 <p class="ex"><strong>容量有四个维度。</strong> 可用媒体端口、直连 ATD 名额、模型可用席位和在线人工坐席分别计数。双接入能保留一条备用链路，两条链路仍然共用同一份 AI 业务。</p>
 </section>

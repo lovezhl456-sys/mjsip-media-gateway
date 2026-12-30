@@ -1,0 +1,110 @@
+id: service
+name: 售后与预约演练
+version: 1
+initial: menu
+scenes:
+  menu:
+    say: "您好，这里是测试服务。查订单请按一，模拟预约请按二，转人工请按零。也可以直接告诉我。"
+    "on":
+      key_1: collect
+      intent_query_order: collect
+      key_2: booking
+      intent_booking: booking
+      key_0: assistance
+      intent_human: assistance
+      exhausted: goodbye
+  collect:
+    say: "请说出测试订单号后六位，或用按键输入后按井号。按星号返回。"
+    field: order_suffix
+    accept: [spoken_digits, keypad]
+    pattern: "^[0-9]{6}$"
+    keypad_finish: "#"
+    total_timeout_ms: 15000
+    inter_digit_timeout_ms: 5000
+    retries: 1
+    retry_say: "还没收到完整的六位号码，请重新输入，按键请以井号结束。"
+    "on":
+      valid: lookup
+      exhausted: assistance
+      cancelled: menu
+      intent_human: assistance
+  lookup:
+    action: order_status_read
+    argument: order_suffix
+    "on":
+      shipped: shipped
+      missing: missing
+      unavailable: unavailable
+      ambiguous: ambiguous
+      unauthorized: denied
+  shipped:
+    say: "查到了，这笔测试订单已经发货。"
+    after_sent: menu
+  missing:
+    say: "没有查到匹配的测试订单，请核对号码。"
+    after_sent: collect
+  unavailable:
+    say: "订单系统暂时无法查询，我还不能确认状态。"
+    after_sent: menu
+  ambiguous:
+    say: "有多笔订单匹配，请由人工进一步核对。"
+    after_sent: assistance
+  denied:
+    say: "还没有查询这笔订单的授权，无法提供详情。"
+    after_sent: menu
+  booking:
+    action: collect_booking
+    say: "请说预约日期、时间和人数。这是模拟预约，您可以随时修改或撤回。"
+    total_timeout_ms: 25000
+    retries: 2
+    "on":
+      confirmed: submit
+      cancelled: cancelled
+      exhausted: goodbye
+      intent_human: assistance
+  submit:
+    action: submit_booking
+    "on":
+      accepted: booked
+      rejected: declined
+      unknown: pending
+      unavailable: not_sent
+  booked:
+    say: "已收到模拟预约的成功回执。"
+    after_sent: menu
+  declined:
+    say: "模拟预约未获受理，您可以更换条件重试。"
+    after_sent: booking
+  pending:
+    say: "请求已送出，结果还在核实，请勿重复提交。"
+    after_sent: menu
+  not_sent:
+    say: "预约请求未送出，请稍后再试。"
+    after_sent: menu
+  cancelled:
+    say: "本次填写的条件已清除。"
+    after_sent: menu
+  assistance:
+    action: request_after_sales_seat
+    "on":
+      bridged: in_service
+      unavailable: no_seat
+      rejected: rejected_seat
+      timeout: busy
+      busy: busy
+      cancelled: menu
+  in_service:
+    "on":
+      returned_to_ai: resume_previous
+  no_seat:
+    say: "这条线路暂时无法接通人工，我可以继续为您服务。"
+    after_sent: menu
+  rejected_seat:
+    say: "坐席未接听，我会为您返回主菜单。"
+    after_sent: menu
+  busy:
+    say: "坐席繁忙，请稍后再试。"
+    after_sent: menu
+  goodbye:
+    action: end_call
+    say: "没有收到有效输入，感谢您的来电，再见。"

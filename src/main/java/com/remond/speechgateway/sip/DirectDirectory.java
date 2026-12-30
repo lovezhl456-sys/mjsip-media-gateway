@@ -28,6 +28,7 @@ public final class DirectDirectory {
     private final String bridgeRoute;
     private final Set<String> webSeats;
     private final String assistance;
+    private final String playbookSeat;
     private final Set<String> assistancePool;
     private final SipRoutingProperties routes;
     private record Binding(int port, String callId, long sequence, long until) {}
@@ -60,6 +61,9 @@ public final class DirectDirectory {
         for (String id : env.getProperty("gateway.direct.agents", String[].class, new String[0])) {
             if (!numbers.add(id)) throw new IllegalArgumentException("Duplicate direct extension");
         }
+        playbookSeat = env.getProperty("gateway.direct.playbook-seat", assistance);
+        if (!playbookSeat.isEmpty() && !numbers.contains(playbookSeat))
+            throw new IllegalArgumentException("剧本坐席必须是已登记的本地坐席");
         if (numbers.isEmpty() && localOnly) throw new IllegalArgumentException("No call destination configured");
         for (String number : numbers) {
             if (!number.matches("[0-9]{1,20}") || routing.routes().containsKey(number)) {
@@ -91,6 +95,7 @@ public final class DirectDirectory {
     public boolean seatAccess(String number, String authorization) {
         return browser(number) && matches("Bearer " + secrets.get(number), authorization);
     }
+    public String playbookSeat() { return playbookSeat; }
     public String assistanceSeat() { return assistance; }
     public Set<String> assistancePool() { return assistancePool; }
     public SipRoutingProperties.Route route(String number) { return routes.routes().get(number); }
