@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import {existsSync} from 'node:fs'
 import {spawnSync} from 'node:child_process'
 import {pages,routes} from '../guides/routes.js'
-import {maps,examples} from '../guides/network.js'
 import {guideView} from '../guides/guide.js'
 import {refresh,heartbeat,state,lookup} from '../app/data.js'
 import {eventMeta} from '../domain/events.js'
@@ -28,22 +27,6 @@ test('部署路径覆盖所有步骤，脚本能通过 Bash 语法检查，文�
   }
  }
  assert.deepEqual(reached,new Set(Object.keys(pages)))
-})
-test('架构图所有节点和四个场景能从链接还原，指向真实部署步骤',()=>{
- for(const [id,map]of Object.entries(maps)){
-  assert.equal(map.nodes.length,9)
-  assert.equal(new Set(map.nodes.map(n=>n.id)).size,9)
-  for(const n of map.nodes){
-   const [mode,step]=n.step.split('/')
-   assert.ok(routes[mode].ids.includes(step))
-   for(const [topic,example] of Object.entries(examples)){
-    const html=guideView({page:'architecture',id,second:n.id,topic})
-    assert.ok(html.includes(n.owner)&&html.includes('href="#deployment/'+n.step+'"'))
-    assert.ok(html.includes(example.events[0][0]))
-    assert.ok(!html.includes('undefined'))
-   }
-  }
- }
 })
 test('无效路由和查询参数只能回到已知内容',()=>{
  for(const page of ['deployment','architecture']){

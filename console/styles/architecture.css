@@ -1,0 +1,146 @@
+/* 静态架构视图与实际状态分开。颜色沿用站点主题。 */
+.architecture{--wire:color-mix(in srgb,var(--muted) 62%,var(--line));--edge:color-mix(in srgb,var(--accent) 45%,var(--line));--pad:clamp(18px,1.75vw,29px)}
+.architecture .guide-tools{justify-content:space-between}
+.architecture .guide-switch a{padding-inline:clamp(11px,1.12vw,19px);white-space:nowrap}
+.architecture-grid{grid-template-columns:minmax(0,2.08fr) minmax(336px,1fr)}
+.diagram-card,.component-detail,.arch-section{padding:20px var(--pad)}
+.diagram-card,.component-detail{display:flex;flex-direction:column}
+.diagram-card>p,.arch-section>p{font-size:13px;color:var(--guide-muted);margin-top:5px}
+.guide-legend{gap:12px;font-size:12px;color:var(--guide-muted);white-space:nowrap}
+.guide-legend span{gap:6px}
+.guide-legend span:before{content:"";width:12px;height:9px;border-radius:3px;background:var(--tint);border:1px solid var(--accent)}
+.guide-legend span+span:before{background:var(--panel);border:1px dashed var(--muted)}
+.guide-symbol{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:var(--soft);color:var(--body)}
+.map-note{border-top:1px solid var(--line);padding-top:13px;align-items:flex-start;line-height:1.65;font-size:12.5px}
+.map-note .i{margin-top:2px}
+.component-detail header{justify-content:flex-start;padding-bottom:15px;border-bottom:1px solid var(--line)}
+.component-detail .guide-symbol{width:40px;height:40px;background:var(--accent);color:var(--panel)}
+.component-detail small{overflow-wrap:anywhere}
+.component-detail em{color:var(--teal);font-size:12px;font-weight:500;font-style:normal;margin-left:9px}
+.component-detail dl{padding:15px 0}
+.component-detail dt,.related h3{font-size:12px;color:var(--guide-muted);font-weight:560;margin-bottom:4px}
+.component-detail dd{font-size:13.5px}
+.component-detail dd+dt{margin-top:11px}
+.related{margin-bottom:14px;flex:1}
+.related>div,.ref-links{display:flex;flex-wrap:wrap;gap:6px}
+.related a{color:var(--body);font-size:12px;background:var(--faint);border-radius:6px;border:1px solid var(--line);display:flex;align-items:center;gap:3px;padding:3px 7px}
+.related a:is(:hover,:focus){border-color:var(--accent);color:var(--accent)}
+.ref-links{border-top:1px solid var(--line);padding-top:13px;gap:7px 16px}
+.ref-links .text{font-size:12px;overflow-wrap:anywhere}
+.ref-links a:first-child{font-family:var(--mono)}
+/* 并行输入的汇聚线只显示通信方向，数据依赖在节点详情单独列出。 */
+.parallel-graph{margin:16px 0;flex:1;display:flex;flex-direction:column;justify-content:center;gap:13px}
+.flow-rail,.rail-node,.flow-lane,.lane-main,.lane-result,.flow-feed,.flow-gate,.flow-loop{display:flex;align-items:center}
+.flow-rail{gap:10px;padding:8px 12px;border-radius:9px;background:var(--faint);border:1px solid var(--line);justify-content:space-between}
+.flow-rail>span{font-size:12px;font-weight:600;color:var(--teal);padding-right:13px;border-right:1px solid var(--line)}
+.flow-rail>.i,.lane-result>.i{color:var(--wire)}
+.rail-node{gap:6px;padding:4px 7px;font-size:13px;line-height:1.5;font-weight:550;color:var(--body);border:1px solid transparent;border-radius:6px}
+.rail-node .i{color:var(--accent)}
+.flow-fan{display:grid;grid-template-columns:auto 24px minmax(0,1fr) 24px minmax(126px,20%);align-items:center;flex:1}
+.flow-bus{width:100%;height:100%;stroke:var(--wire);fill:none}
+.flow-bus path{vector-effect:non-scaling-stroke;stroke-width:1.4}
+.flow-feed,.flow-loop,.flow-gate{flex-direction:column;justify-content:center}
+.flow-feed{color:var(--body);font-weight:600;font-size:13px;gap:2px;padding:8px 9px;background:var(--soft);border:1px solid var(--line);border-radius:8px}
+.flow-feed small{font-weight:450}
+.flow-lanes{height:100%;display:grid;grid-template-rows:repeat(5,minmax(56px,1fr))}
+.flow-lane{position:relative;gap:8px;padding:4px 0;min-width:0}
+.lane-main{flex:0 0 43%;gap:9px;padding:5px 10px;border-radius:8px;background:var(--faint);border:1px solid var(--line);min-width:0}
+.flow-lane .guide-symbol{color:var(--accent);background:var(--tint)}
+.lane-main b,.lane-main small,.flow-gate b,.flow-gate small{display:block}
+.lane-main b{font-size:13.5px}
+.lane-main small{font-size:11.5px}
+.lane-result{flex:1;font-size:12.5px;color:var(--body);gap:8px}
+.flow-lane .rail-node{font-size:12px;padding:4px 7px}
+.flow-lane .rail-node .i{display:none}
+.flow-lane .optional{border-style:dashed;border-color:color-mix(in srgb,var(--muted) 71%,var(--line))}
+.flow-lane .rail-node,.flow-lane.optional .guide-symbol{background:color-mix(in srgb,var(--teal) 6%,var(--panel));color:var(--teal)}
+.lane-tip{display:flex;align-items:center;color:var(--wire);min-width:15px}
+.lane-tip:before{content:"";width:100%;height:1px;background:currentColor;margin-right:-7px}
+.lane-result:after{content:"";flex:1;height:1px;background:var(--line)}
+.gates{display:grid;gap:10px;border:1px solid var(--edge);border-radius:12px;padding:10px;background:color-mix(in srgb,var(--tint) 65%,var(--panel))}
+.flow-gate,.flow-loop{gap:3px;border-radius:8px;color:var(--body);padding:8px 2px;font-size:13px;background:var(--panel);border:1px solid var(--line)}
+.flow-loop{border-color:transparent;background:transparent}
+.flow-loop .guide-symbol{background:var(--panel);color:var(--accent)}
+.flow-gate small,.flow-loop small{font-size:11.5px}
+.architecture [data-part]:is(:hover,:focus-visible){color:var(--accent);border-color:var(--accent)}
+.architecture [data-part][aria-current]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 0 0 3px var(--tint);background:var(--tint);color:var(--accent)}
+.architecture [data-part][aria-current] .guide-symbol{background:var(--accent);color:var(--panel)}
+/* 局部图的每条边只穿过相邻节点之间的空白区。 */
+.guide-map{--dx:clamp(74px,6.5vw,108px);--dy:62px;display:grid;grid-template:repeat(3,minmax(78px,1fr)) / repeat(3,minmax(0,1fr));gap:var(--dy) var(--dx);margin:22px 0;flex:1}
+.map-cell{position:relative;display:flex;min-width:0}
+.guide-node{width:100%;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--faint)}
+.guide-node strong,.guide-node small{display:block;overflow-wrap:anywhere}
+.guide-node small{margin-top:4px}
+.guide-node.core .guide-symbol{background:var(--tint);color:var(--accent)}
+.guide-node.optional{border-style:dashed;border-color:var(--muted)}
+.wire{position:absolute;display:grid;place-items:center;color:var(--wire);pointer-events:none}
+.wire small{position:absolute;white-space:nowrap;color:var(--guide-muted);font-size:11.5px;background:var(--panel)}
+.wire i{position:absolute;width:calc(100% - 10px);border-top:1.5px solid}
+.wire i:after{content:"";position:absolute;right:0;width:6px;height:6px;top:-4px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.wire.hot,.wire.hot small{color:var(--accent)}
+.wire.branch i{border-top-style:dashed}
+.w-r,.w-l{width:var(--dx);top:50%}.w-r{left:100%}.w-l{right:100%}.w-l i{transform:rotate(180deg)}
+.w-r small,.w-l small{bottom:6px}
+.w-d,.w-u{height:var(--dy);left:50%}.w-d{top:100%}.w-u{bottom:100%}
+.w-d small,.w-u small{left:9px}.w-u i,.w-d i{width:calc(var(--dy) - 12px);transform:rotate(90deg)}.w-u i{transform:rotate(-90deg)}
+.w-se,.w-sw{width:var(--dx);height:var(--dy);top:100%}.w-se{left:100%}.w-sw{right:100%}
+.w-se i,.w-sw i{width:calc(hypot(var(--dx),var(--dy)) - 10px);transform:rotate(atan2(var(--dy),var(--dx)))}
+.w-sw i{transform:rotate(calc(180deg - atan2(var(--dy),var(--dx))))}
+.w-se small,.w-sw small{padding:1px 6px;border-radius:4px}
+.arch-section{margin-top:var(--gap)}
+.arch-section .guide-switch a{padding:5px 13px;font-size:12.5px}
+.arch-section table{width:100%;margin-top:15px;table-layout:fixed;border-collapse:collapse;text-align:left;font-size:13px;color:var(--body)}
+.arch-section :is(td,th){padding:11px 13px;vertical-align:middle;text-align:left;line-height:1.65;white-space:normal;overflow-wrap:anywhere;border-bottom:1px solid var(--line);height:auto}
+.arch-section th{font-weight:560}
+.arch-section thead th{color:var(--guide-muted);background:var(--faint);font-size:12px;padding-block:8px}
+.arch-section tbody tr:last-child>*{border-bottom:0}
+.arch-section tbody tr:hover{background:var(--faint)}
+.arch-section tbody a{display:flex;align-items:center;gap:7px;color:var(--accent)}
+.arch-section tbody a:hover{text-decoration:underline}
+.arch-section tbody span{font:600 12px var(--mono);color:var(--muted)}
+.sequence th:first-child{width:17%}.sequence th:last-child{width:23%}
+.sequence td:last-child{border-left:2px solid var(--tint);background:color-mix(in srgb,var(--tint) 30%,transparent)}
+.constraints th:first-child{width:17%}.constraints th:nth-child(2){width:20%}.constraints th:last-child{width:39%}
+.lookup,.found a{display:flex;align-items:center;gap:12px}
+.lookup{margin:16px 0 10px;padding:10px 14px;border:1px solid var(--line);border-radius:9px;background:var(--faint)}
+.lookup input{flex:1;outline:none}
+.lookup:focus-within{border-color:var(--accent)}
+.found{max-height:52vh;overflow:auto}
+.found a{padding:10px;border-bottom:1px solid var(--line)}
+.found a:hover{background:var(--faint)}
+.found small{display:block}
+.found a>span:nth-last-child(2){margin-left:auto;color:var(--muted);font-size:12px}
+@media(max-width:1280px){
+ .architecture-grid{grid-template-columns:minmax(0,1fr) 332px}
+ .architecture .guide-switch a{padding-inline:10px}
+ .flow-rail{gap:5px;padding:7px 9px}.rail-node{font-size:12px;padding-inline:3px}
+ .flow-fan{grid-template-columns:auto 18px minmax(0,1fr) 18px 123px}
+ .lane-main{gap:6px;padding:5px 7px}.lane-main b{font-size:13px}
+ .flow-lane .guide-symbol{width:25px;height:28px}
+ .lane-result{font-size:12px;gap:4px}.flow-lane{gap:5px}
+ .flow-feed{padding:7px;font-size:12px}
+ .guide-node{padding:8px;gap:6px}.guide-node strong{font-size:13px}.guide-node small{font-size:11.5px}
+ .guide-map{--dx:70px}.guide-node .guide-symbol{width:26px}
+}
+@media(max-width:1150px){
+ .flow-feed{writing-mode:vertical-rl;gap:5px}.flow-feed small{display:none}
+ .lane-result>.i{display:none}
+ .flow-lane .rail-node{padding:3px 4px}
+ .architecture .guide-switch a{padding-inline:8px}
+ .guide-node{flex-direction:column;justify-content:center;text-align:center}
+}
+/* 两条 ASR 都有返回通话循环的直线，选配复核从线上分支。 */
+.lane-branch{align-self:stretch;position:relative;display:flex;align-items:flex-end;width:clamp(66px,6.4vw,106px)}
+.lane-branch:before{content:"";position:absolute;left:-8px;right:-8px;top:50%;border-top:1px solid var(--wire)}
+.lane-branch:after{content:"";position:absolute;top:50%;height:11px;width:6px;left:0;border-left:1px solid var(--teal);border-bottom:1px solid var(--teal);border-bottom-left-radius:4px}
+.lane-branch .rail-node{position:absolute;top:calc(50% + 2px);left:6px;white-space:nowrap;padding:1px 5px;font-size:11.5px}
+.flow-lane:has([aria-current]) .lane-result,.flow-lane:has([aria-current]) .lane-result>.i,.flow-lane:has([aria-current]) .lane-tip{color:var(--accent)}
+.flow-lane:has([aria-current]) .lane-result:after{background:var(--edge)}
+.flow-side{display:flex;align-items:center;gap:9px;color:var(--guide-muted);font-size:12px}
+.flow-side .rail-node{padding:2px 6px;color:var(--teal);border:1px dashed var(--wire);font-size:12px}
+.flow-side .i{color:var(--teal)}
+.flow-side>.i{margin-left:auto}
+@media(max-width:1150px){
+ .flow-side{gap:5px;font-size:11.5px}
+ .flow-rail.out .rail-node .i{display:none}
+}

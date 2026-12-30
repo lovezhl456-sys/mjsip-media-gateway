@@ -42,7 +42,7 @@ function modal(title,html){
 }
 function help(){
  if(isGuide(screen)){
-   modal('使用指南与架构图','<p>部署指南按使用方式区分步骤，核对标记只保存在本浏览器。复制命令后，请在对应工程和终端核对权限与环境。</p><h3>查看组件</h3><p>在架构图中选择节点即可查看职责和异常处理。使用 Tab 移动，按回车选择。页面链接会保留当前步骤、节点和场景。</p>')
+   modal('使用指南与架构图','<p>部署指南按使用方式区分步骤，核对标记只保存在本浏览器。复制命令后，请在对应工程和终端核对权限与环境。</p><h3>查看组件</h3><p>先看并行调用链，再选组件查看处理条件、相邻组件与源码。通过查找组件定位类名或端口。向下看同一阶段各路在做什么，点击阶段名回到图上。使用 Tab 移动，按回车选择。页面链接会保留当前步骤、节点和场景。</p>')
    return
  }
  modal('如何定位一通电话',`<p>在通话记录里选“慢回答”或“未获正文”，再点一行即可看到对应轮次、证据和建议。有录音时可从问题处复听。按 / 聚焦搜索，Esc 返回列表。</p>
@@ -176,6 +176,9 @@ function act(a,b){
  if(a?.startsWith('subset-')){filter({subset:a.slice(7)});return}
  if(a?.startsWith('sort-')){const sort=a.slice(5);filter({sort:sort===filters.sort?sort==='time'?'old':'time':sort});return}
  switch(a){
+  case 'find-component':
+   if(screen==='architecture')guide?.searchArchitecture(locationInfo(),modal)
+   return
   case 'copy-command':case 'copy-guide':case 'guide-done':
    if(isGuide(screen))guide?.guideAction(b,locationInfo(),main,toast)
    return
@@ -229,6 +232,7 @@ document.addEventListener('click',e=>{
  if(target.closest('#player'))return
  const a=target.closest('a[href^="#call/"]')
  if(a&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){e.preventDefault();openCall(a.getAttribute('href'));return}
+ if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&target.closest('.arch-section tbody a'))window.scrollTo(0,0)
  const button=target.closest('button')
  if(button){
    const d=button.dataset

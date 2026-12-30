@@ -50,6 +50,12 @@ node console/tools/import-replays.mjs --source "$SYNTHETIC_ROOT" --output "$SITE
 
 站点的 `#deployment` 和 `#architecture` 使用独立的静态模块。日常、独立和兼容路径的核对标记分别存入本浏览器，不表示已安装。按步骤复制到相应终端，不在网页执行部署。架构页可按组件查看输入、输出、异常边界和对应部署步骤，场景与选中节点可用页面链接复现。仓库文档链接需要相应读取权限。
 
+架构页默认打开[并行调用链](http://127.0.0.1:8080/voice-center/#architecture)。同一通来电中，主识别、短段识别和 Fish 判轮各自回传。可选的 VAD、声纹、受话人和 TEN 走各自的触发路径。图中展示软件能够采用的路径，实际进程和启用状态需到运行状态核对。
+
+- 点击组件可查看输入、判定条件、失效处理、相邻调用方与源码。查找组件支持模型名、类名和端口。
+- 例如[短段 ASR 与打断](http://127.0.0.1:8080/voice-center/#architecture/parallel/short?scene=interrupt)和[声纹与旁话](http://127.0.0.1:8080/voice-center/#architecture/parallel/speaker?scene=aside)。通话时序按阶段列出并行工作，行距不表示实际耗时。
+- 用媒体与时钟核对采样及帧长，用生成与播放核对授权及回执，用追踪与数据区分 SDK 事件、通话历史及费用账本。故障与恢复单列继续原通和关闭排空的条件。
+
 从 `/voice-center/#deployment/standalone/ten` 与 `/voice-center/#architecture/turn/ten?scene=pause` 可直接核对 TEN 的两侧说明。停机时两页不调用实时诊断接口；通话列表仍显示已加载记录和合成归档。更新时一起发布 `guides`、样式和入口文件。
 
 ## 4. 核对实际入口

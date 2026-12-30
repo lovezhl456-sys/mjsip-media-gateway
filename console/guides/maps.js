@@ -1,9 +1,8 @@
 // 方位对应三列节点，边只表示当前视图的主关系；并行条件和旁路单独标明。
-const node=(id,icon,title,subtitle,owner,input,output,fault,step,kind='main')=>
+export const node=(id,icon,title,subtitle,owner,input,output,fault,step,kind='main')=>
  ({id,icon,title,subtitle,owner,input,output,fault,step,kind})
 const call={
  name:'通话全链路',title:'从来电到听见回答',lead:'按箭头读一通电话的主路径。预连接、转写和判轮可以并行。',focus:'control',
- edges:['0r','1r','2d','5l','4l','3d','6r','7r'],
  nodes:[
   node('phone','calls','来电接入','SIP · 9989','本机 SIP 终端','终端发起 INVITE，声明回环媒体地址和 PCMA 或 PCMU。','中控核对分机、席位、模型配置和额度，允许后建立会话。','席位已占用时第二通返回 486。先查活动通话和评测互斥。','daily/verify'),
   node('media','wave','媒体收发','MjSIP · G.711','Java / Media Core','信令协商后的 RTP 音频，包含静音、回声和近端人声。','按媒体时钟还原 8 kHz 上行，并保留播放代次与帧发送回执。','先对照 SDP 里的地址、编解码和 RTP 端口，再查丢包或抖动。','daily/host'),
@@ -13,13 +12,12 @@ const call={
   node('models','activity','识别与判轮','ASR ∥ Fish ATD','本机模型进程','主识别读取当前较长窗口，短识别读取短窗，Fish 保留本通声学上下文。','Qwen3-ASR 与 SenseVoice 交回文字，Fish 返回标签与概率，由 Java 对齐时间。','判轮服务被设为必需时，启动异常阻止接入。允许独立识别时按配置继续。','standalone/audio'),
   node('review','check','分句审核','内容 · 代次 · 许可','Java / 回答与播放控制','本地答复或流式候选分句、业务回执、当前播放代次。','只放行获准的内容。开启预合成时可先生成音频，仍要单独获得播出许可。','未确认办理结果不得口头承诺成功。旧代次、未通过审核的分句不进入播放。','standalone/java'),
   node('tts','head','语音合成','Kokoro · 24 kHz','本机声音服务','指定分句、音色与速率。正式回答和可选本机承接语采用不同的触发规则。','音频返回 Java 后按电话采样与播放节拍下发。承接语与正文首音分开计时。','核对音色、非静音输出和首段裁剪。过期的预合成音频不得补播。','standalone/assets'),
-  node('receipt','calls','电话实收','RTP · 发送回执','Java / 终端','有播放许可的音频和当前发送队列。','发送回执确认哪些分句能写入历史。接听端实收才可确认对方何时听见正文。','打断后清除旧代次未发内容。挂断后取消在途任务、释放模型槽并结算。','daily/verify')
+  node('receipt','calls','电话下行','RTP · 发送回执','Java / 终端','有播放许可的音频和当前发送队列。','发送回执确认哪些分句能写入历史。接听端实收才可确认对方何时听见正文。','打断后清除旧代次未发内容。挂断后取消在途任务、释放模型槽并结算。','daily/verify')
  ],
  note:'分句只有在完整发出后才计入助手历史。日常电话不录音，无法用“已发出”证明对方听清。'
 }
 const turn={
- name:'判轮与打断',title:'什么时候应该让话',lead:'声学和识别并行。Java 同时看原始证据和可选意见，再决定是否让话。',focus:'ten',
- edges:['0se','1d','2sw','2d','3d','5l','4d','6r','7r'],
+ name:'判轮与打断',title:'什么时候应该让话',lead:'声学和识别并行。Java 同时看原始证据和可选意见，再决定是否让话。',focus:'judge',
  nodes:[
   node('vad','wave','人声起停','WebRTC VAD','通内 WebRTC VAD','8 kHz、20 ms 帧，位于回声处理之后。连续两帧阳性确认起声，三帧阴性确认停声。','以连续段第一帧为时间标记。vad_start 和 vad_end 帮助复核时间线，末音由其他证据共同确认。','缺少库时回到既有近端判定。VAD 停声不表示句意完整。','standalone/caller','optional'),
   node('fish','activity','声学判轮','Fish ATD','独立判轮进程','持续收到本通语音和必要前视。按 320 ms 一拍计算。','返回声学标签与概率。Java 结合近端音量和识别稿核对接话、续说和插话。','单个 taken 标签不能直接清队。按配置区分必需、可选和关闭。','standalone/audio'),

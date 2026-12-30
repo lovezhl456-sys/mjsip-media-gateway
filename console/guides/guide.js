@@ -1,3 +1,4 @@
+import {explorer,findComponent} from './architecture.js'
 import {esc,icon,pad,tool} from '../app/view.js'
 import {read,save} from '../app/storage.js'
 import {pages,routes} from './routes.js'
@@ -60,45 +61,17 @@ function deployment(loc){
   </article>
  </div></section>`
 }
-function diagram(key,map,active,example){
- const href=id=>'#architecture/'+key+'/'+id+(example==='complete'?'':'?scene='+example)
- const links=new Set(map.edges)
- return `<div class="guide-map" role="group" aria-label="${map.title}">
-  ${map.nodes.map((n,i)=>`<div class="map-cell">
-   <a class="guide-node ${n.kind}" href="${href(n.id)}"${current(n===active)} aria-controls="component-detail">
-    <span class="guide-symbol">${icon(n.icon,21)}</span><div><strong>${n.title}</strong><small>${n.subtitle}</small></div>
-   </a>
-   ${['r','l','d','se','sw'].filter(d=>links.has(i+d)).map(d=>`<i aria-hidden="true" class="guide-edge edge-${d}">${icon('arrow',18)}</i>`).join('')}
-  </div>`).join('')}
- </div>`
-}
 function architecture(loc){
- const key=selected(maps,loc.id,'call'),map=maps[key]
+ const key=selected(maps,loc.id,'parallel'),map=maps[key]
  const active=map.nodes.find(n=>n.id===loc.second)||map.nodes.find(n=>n.id===map.focus)
  const example=selected(examples,loc.topic,'complete')
- const guide=active.step.split('/')[1]
- return `<section class="guide">
- ${head('系统架构','选择图中的组件，查看输入、决策边界和故障处理。图示为设计说明，在线状态以运行页为准。','deployment','book','部署指南')}
- <div class="guide-tools">${switcher('架构视图',maps,key,id=>'#architecture/'+id)}
- <a class="text" href="#status">查看运行状态 ${icon('next',14)}</a></div>
- <div class="architecture-grid">
-  <section class="panel diagram-card">
-   <header><h2>${map.title}</h2><div class="guide-legend"><span>关键控制</span>${key==='turn'?'<span>选配</span>':''}</div></header>
-   <p>${map.lead}</p>
-   ${diagram(key,map,active,example)}
-   <div class="map-note">${icon('info',16)}<p>${map.note}</p></div>
-  </section>
-  <section class="panel component-detail" id="component-detail" aria-label="组件详情" aria-live="polite">
-   <header><div class="guide-symbol">${icon(active.icon,22)}</div><div><h2>${active.title}</h2><small>${active.owner}</small></div></header>
-   <dl>${[['输入',active.input],['处理与输出',active.output],['异常处理',active.fault]].map(([label,body])=>`<dt>${label}</dt><dd>${esc(body)}</dd>`).join('')}</dl>
-   <a class="text" href="#deployment/${active.step}">部署指南 · ${pages[guide].label} ${icon('next',14)}</a>
-  </section>
- </div>
- <section class="panel guide-examples">
-  <header><h2>典型通话场景</h2>${switcher('场景示例',examples,example,id=>'#architecture/'+key+'/'+active.id+'?scene='+id)}</header>
-  <ol>${examples[example].events.map(([label,description],i)=>`<li><span>${pad(i+1)}</span><strong>${label}</strong><p>${description}</p></li>`).join('')}</ol>
- </section></section>`
+ return `<section class="guide architecture">
+ ${head('系统架构','日常 9989 · Java 中控与 Fish ATD。图中展示可用路径和条件，实际启用项以运行状态为准。','deployment','book','部署指南')}
+ <div class="guide-tools">${switcher('架构视图',maps,key,id=>'#architecture/'+id+(example==='complete'?'':'?scene='+example))}
+ ${tool('find-component','search','定位架构组件','','查找组件')}</div>
+ ${explorer({key,map,active,example},source,examples,switcher)}</section>`
 }
+export const searchArchitecture=(loc,modal)=>findComponent(maps,loc,modal)
 export const guideView=loc=>loc.page==='deployment'?deployment(loc):architecture(loc)
 
 export function guideAction(button,loc,main,toast){
