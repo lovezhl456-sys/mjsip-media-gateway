@@ -1,7 +1,7 @@
 package com.remond.speechgateway.playbook.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.playbook.PlaybookRoutes;
 import com.remond.speechgateway.playbook.FlowPort;
 import com.remond.speechgateway.playbook.store.PlaybookCatalog;
 import com.remond.speechgateway.playbook.store.RunStore;
@@ -16,7 +16,6 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -38,11 +37,10 @@ public final class PlaybookService implements AutoCloseable {
     final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1,
             Thread.ofPlatform().daemon().name("playbook-deadlines").factory());
 
-    public PlaybookService(SipRoutingProperties routing, ObjectMapper json, Environment env,
+    public PlaybookService(PlaybookRoutes routing, ObjectMapper json, Environment env,
                            ObjectProvider<SeatAccess> access) throws IOException {
         this.access = access;
-        numbers = routing.routes().entrySet().stream().filter(e -> e.getValue().playbook())
-                .map(java.util.Map.Entry::getKey).collect(Collectors.toUnmodifiableSet());
+        numbers = Set.copyOf(routing.playbookNumbers());
         if (numbers.isEmpty()) {
             catalog = null;
             runs = null;

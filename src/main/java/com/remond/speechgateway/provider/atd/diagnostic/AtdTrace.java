@@ -21,12 +21,21 @@ public final class AtdTrace {
 
     private AtdTrace(CallJournal journal) { this.journal=journal; }
 
+    private static void missed(String stage, RuntimeException error) {
+        var count = io.micrometer.core.instrument.Metrics.counter("speech.gateway.diagnostics.missed", "stage", stage);
+        count.increment();
+        if (count.count() == 1) {
+            org.slf4j.LoggerFactory.getLogger(AtdTrace.class).warn(
+                    "stage={} diagnostics=unavailable failure={}", stage, error.getClass().getSimpleName());
+        }
+    }
+
     public static AtdTrace attach(SpeechBackend.Output output) {
         if (output instanceof SpeechBackend.TracedOutput traced) {
             try {
                 var journal=traced.journal();
                 if (journal!=null && journal.enabled()) return new AtdTrace(journal);
-            } catch (RuntimeException unavailable) { /* 可选记录不可用，保持原通话。 */ }
+            } catch (RuntimeException unavailable) { missed("attach", unavailable); }
         }
         return OFF;
     }
@@ -34,20 +43,20 @@ public final class AtdTrace {
     public boolean enabled() { return journal!=null; }
 
     public void policy(java.util.function.Supplier<com.remond.speechgateway.diagnostics.TurnProfile> snapshot) {
-        if (enabled()) try { journal.policy(snapshot.get()); } catch (RuntimeException ignored) { }
+        if (enabled()) try { journal.policy(snapshot.get()); } catch (RuntimeException error) { missed("policy", error); }
     }
 
     public void ledger(String id) {
-        if (enabled()) try { journal.ledger(id); } catch (RuntimeException ignored) { }
+        if (enabled()) try { journal.ledger(id); } catch (RuntimeException error) { missed("ledger", error); }
     }
 
     public void model(String name) {
-        if (enabled()) try { journal.model(name); } catch (RuntimeException ignored) { }
+        if (enabled()) try { journal.model(name); } catch (RuntimeException error) { missed("model", error); }
     }
 
     public void event(String kind,long turn,long position,String text,Map<String,?> fields) {
         if (enabled()) try { journal.event(kind,turn,position,text,fields); }
-        catch (RuntimeException ignored) { /* 不能把旁路写入失败变成业务故障。 */ }
+        catch (RuntimeException error) { missed("event", error); }
     }
 
     public void mark(String kind,long turn,long position) {
@@ -98,6 +107,6 @@ public final class AtdTrace {
     }
 
     public void finish() {
-        if (enabled()) try { journal.finish(failed?"failed":"closed"); } catch (RuntimeException ignored) { }
+        if (enabled()) try { journal.finish(failed?"failed":"closed"); } catch (RuntimeException error) { missed("finish", error); }
     }
 }

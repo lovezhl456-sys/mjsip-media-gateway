@@ -6,7 +6,6 @@ import {editor,script,bookForm,sceneForm} from './editor.js'
 import {prepareGraph} from './canvas.js'
 import {simulation} from './simulator.js'
 import {release,runs} from './evidence.js'
-import {title} from './model.js'
 
 const tabs={design:'流程设计',simulate:'模拟对话',versions:'发布与回退',runs:'运行记录'}
 const actions={new:'新建剧本',settings:'剧本设置',add:'新增场景',duplicate:'复制场景',rename:'重命名场景'}
@@ -246,7 +245,7 @@ export function createStudio(main,{toast,launchTest,showPlaybookSeat}){
      s.source=el.value;s.dirty=true;s.formChanged=false;s.checked=false;s.sim=null
      s.undo=[];s.redo=[];updateDirty();return
    }
-   if(d.field){
+   if(d.field && d.field!=='extensions' && el.tagName!=='SELECT'){
      const before=dirtyField===el?s.undo.pop():null
      s.change(d,el.value)
      if(before)s.undo[s.undo.length-1]=before
@@ -276,6 +275,11 @@ export function createStudio(main,{toast,launchTest,showPlaybookSeat}){
      draw()
      await s.check()
      toast('已读入文件，请核对后保存')
+   }else if(d.field==='extensions'||(d.field && el.tagName==='SELECT')){
+     if(d.field==='extensions'&&!/^[0-9]{1,18}(?:[,， ]+[0-9]{1,18})*$/.test(el.value)){
+       draw();throw Error('请输入完整的分机号码，用逗号分隔。')
+     }
+     s.change(d,el.value)
    }else if(d.channel||d.route){
      try{s.change(d,el.value,el.checked)}catch(err){draw();throw err}
    }else return

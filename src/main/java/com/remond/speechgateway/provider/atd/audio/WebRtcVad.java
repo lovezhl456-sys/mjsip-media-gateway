@@ -8,7 +8,10 @@ public final class WebRtcVad implements AutoCloseable {
     private long handle;
 
     public WebRtcVad(String library) {
-        System.load(library);
+        if (library.isBlank()) {
+            if (!com.remond.speechgateway.media.dsp.NativeMedia.available())
+                throw new IllegalStateException("未安装内置 WebRTC VAD");
+        } else System.load(library);
         handle=open();
         if (handle==0) throw new IllegalStateException("WebRTC VAD 初始化失败");
     }

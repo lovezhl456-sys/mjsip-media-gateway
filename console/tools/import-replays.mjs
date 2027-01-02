@@ -65,9 +65,15 @@ function summary(calls, usage) {
 }
 
 export function assemble(source) {
-  const { rows, metadataSha256, usage } = readSources(source);
+  const input = readSources(source);
+  assert.equal(input.rows.length, 46);
+  return assembleRows(input);
+}
+
+export function assembleRows({ rows, metadataSha256, usage }) {
   const calls = rows.map(makeCall);
-  assert.equal(new Set(calls.map(c => c.id)).size, 46);
+  assert(calls.length > 0);
+  assert.equal(new Set(calls.map(c => c.id)).size, calls.length);
   const audio = new Map(calls.map((c, i) => [c.id, rows[i].audio]));
   calls.sort((a, b) => b.startedAt - a.startedAt);
   return { archive: { calls, summary: summary(calls, usage), metadataSha256 }, audio };

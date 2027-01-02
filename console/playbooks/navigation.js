@@ -5,10 +5,10 @@ const rails=['.pb-scene-list','.pb-version-list>div:nth-child(2)','.pb-run-list>
 
 export function rememberFocus(root){
  const prior=document.activeElement
- if(!root.contains(prior))return ()=>{}
+ if(!(prior instanceof HTMLElement)||!root.contains(prior))return ()=>{}
  const name=keys.find(key=>prior.hasAttribute('data-'+key))
  const selector=name&&`[data-${name}="${CSS.escape(prior.dataset[name])}"]`
- const text=prior.matches('textarea,input[type="text"]')
+ const text=prior instanceof HTMLTextAreaElement||prior instanceof HTMLInputElement&&prior.type==='text'
  const start=text?prior.selectionStart:null,end=text?prior.selectionEnd:null
  const offset=text?prior.scrollTop:0
  return ()=>{

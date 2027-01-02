@@ -52,15 +52,14 @@ class Model:
 
 def fake_device():
     import numpy as np
-    core = types.ModuleType("mlx.core")
-    core.argmax = np.argmax
-    core.stream = lambda _: contextlib.nullcontext()
-    core.logsumexp = lambda x, keepdims: np.logaddexp.reduce(x, axis=None, keepdims=keepdims)
-    core.async_eval = lambda value: None
+    core: types.ModuleType = types.ModuleType("mlx.core")
+    vars(core).update(argmax=np.argmax, stream=lambda _: contextlib.nullcontext(),
+                      logsumexp=lambda x, keepdims: np.logaddexp.reduce(x, axis=None, keepdims=keepdims),
+                      async_eval=lambda value: None)
     root = types.ModuleType("mlx")
-    root.core = core
+    vars(root)["core"] = core
     generator = types.ModuleType("mlx_audio.lm.generate")
-    generator.generation_stream = object()
+    vars(generator)["generation_stream"] = object()
     return patch.dict(sys.modules, {"mlx": root, "mlx.core": core, generator.__name__: generator})
 
 

@@ -9,6 +9,30 @@ class TurnFeaturesTest {
         return new AtdOptions(19300,19372,prefetch,"",0,java);
     }
 
+    @Test void scriptedAndOrdinaryCallsDoNotShareWarmupOrAcknowledgement() {
+        var all = settings(true, true);
+        var env = java.util.Map.of("MJSIP_ATD_SHORT_FOLLOWUP", "on");
+        var plain = TurnFeatures.startup(all, "probe", false, env, flag -> true);
+        assertTrue(plain.channel().prefetch() && plain.channel().draftTts() && plain.channel().refresh());
+        assertTrue(plain.channel().recheck() && plain.channel().shortFollowup() && plain.playback().localAck());
+        assertTrue(plain.preparation().timing().dynamicEnd());
+        var book = TurnFeatures.startup(all, "book", true, env, flag -> true);
+        assertFalse(book.channel().prefetch() || book.channel().draftTts() || book.channel().refresh());
+        assertFalse(book.channel().retain() || book.channel().recheck() || book.playback().localAck());
+        assertEquals("book", book.channel().binding());
+        assertTrue(book.preparation().fast() && book.channel().shortAsr());
+        var legacy = TurnFeatures.startup(settings(false, true), "", false, env, flag -> true);
+        assertFalse(legacy.playback().localAck() || legacy.playback().stopCue() || legacy.preparation().timing().enabled());
+    }
+
+    @Test void turningOffFastOrEotCannotLeaveDynamicEndEnabled() {
+        for (var key : java.util.List.of("MJSIP_ATD_FAST", "MJSIP_ATD_LATENCY", "MJSIP_ATD_EOT")) {
+            var plan = TurnFeatures.startup(settings(true, true), "", false, java.util.Map.of(key, "off"), k -> true);
+            assertFalse(plan.preparation().timing().dynamicEnd(), key);
+            assertFalse(plan.preparation().timing().measuredEnd(), key);
+        }
+    }
+
     @Test void effectiveModeAndMissingCue() {
         var p=TurnFeatures.resolve(settings(true,true),"experience",key->true,key->true,false);
         assertEquals(12,p.enabled().size());

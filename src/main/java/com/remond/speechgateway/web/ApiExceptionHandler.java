@@ -1,6 +1,7 @@
 package com.remond.speechgateway.web;
 
 import com.remond.speechgateway.service.PlaybackControlConflictException;
+import com.remond.speechgateway.service.SessionConflictException;
 import com.remond.speechgateway.service.SessionNotFoundException;
 import com.remond.speechgateway.service.SessionSetupException;
 import java.util.Map;
@@ -17,8 +18,8 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", error.getMessage()));
     }
 
-    @ExceptionHandler(PlaybackControlConflictException.class)
-    public ResponseEntity<Map<String, String>> playbackControlConflict(PlaybackControlConflictException error) {
+    @ExceptionHandler({PlaybackControlConflictException.class, SessionConflictException.class})
+    public ResponseEntity<Map<String, String>> conflict(IllegalStateException error) {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", error.getMessage()));
     }
 

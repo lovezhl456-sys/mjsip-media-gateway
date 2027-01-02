@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.policy;
 
+import com.remond.speechgateway.provider.atd.policy.language.Consultation;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +21,7 @@ record RetiredPreferences(List<String> values) {
             for (var item:items) if (item instanceof String s && !s.isBlank() && s.length()<=40)
                 candidates.add(PreferenceValue.normalize(s));
         }
-        String target=ConversationFocus.cancelledTarget(question);
+        String target=Consultation.cancelledTarget(question);
         if (!target.isBlank()) candidates.add(PreferenceValue.normalize(target));
         if (candidates.isEmpty()) return EMPTY;
         var active=task.fields().values().stream().map(PreferenceValue::normalize).toList();
@@ -40,7 +41,7 @@ record RetiredPreferences(List<String> values) {
 
     // 只接受独立的通用材料清单，分号后又揣测了已撤回且尚未决定的日期。附加限制一律不能断开。
     private String independentList(String line,String question) {
-        if (!ConversationFocus.asksRequirements(question) || ConversationFocus.cancelledTarget(question).isBlank()) return "";
+        if (!Consultation.asksRequirements(question) || Consultation.cancelledTarget(question).isBlank()) return "";
         String[] parts=line.split("[;；]",2);
         if (parts.length!=2 || contains(parts[0]) || !GENERAL_LIST.matcher(parts[0]).matches()
                 || !UNDECIDED.matcher(parts[1]).matches() || !contains(parts[1].split("[，,]",2)[0])) return "";
@@ -71,7 +72,7 @@ record RetiredPreferences(List<String> values) {
         }
         if (!useful.isEmpty()) return useful.toString();
         if (!task.booking()) return "您想了解操作流程中的哪一步？";
-        if (BusinessIntent.advice(question) || !edit.withdrawn().isBlank())
+        if (Consultation.advice(question) || !edit.withdrawn().isBlank())
             return "请先从原预约入口查看变更规则，核对条件后再决定是否提交。";
         return task.bookingReply("",question,true,true,false);
     }

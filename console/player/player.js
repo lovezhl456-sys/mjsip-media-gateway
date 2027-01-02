@@ -53,7 +53,11 @@ function template() {
   <div class="ap-info"><span role="status">正在读取双轨录音…</span><span class="ap-extent"></span></div>`
 }
 
-/** 只在调用者显式播放时出声。所有对外时间值统一为相对本通起点的毫秒。 */
+/** 只在调用者显式播放时出声。所有对外时间值统一为相对本通起点的毫秒。
+ * @param {HTMLElement} root
+ * @param {{audio: string, turns: Array<{turn:number, startAt:number, endAt:number}>}} call
+ * @param {{at?:number, onTime?:(ms:number)=>void, onSelect?:(turn:number)=>void}} [options]
+ */
 export function mountPlayer(root, call, {onTime, onSelect, at = 0} = {}) {
   mounts.get(root)?.dispose()
   const view = document.createElement('div')

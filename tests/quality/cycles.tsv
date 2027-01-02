@@ -1,0 +1,8 @@
+# 只接受已解释的同包类型组。删除已拆开的组，拒绝扩大或合并现有组。
+protocol	ControlEvent DtmfEvent ErrorEvent GenerationChangedEvent InterruptEvent SessionStartedEvent TranscriptEvent	封闭事件集合列出实现，子类型回指协议
+provider.atd.store	GptTariff ModelProfile	定价查找与模型配置，保留既有契约
+provider.atd.store	MysqlConnections MysqlVoiceStore	存储连接和归还回调
+playbook	Playbook PlaybookCompiler	剧本类型和编译入口
+playbook.runtime	LivePlaybook PlaybookService	运行实例向所属服务归还资源
+diagnostics	CallJournal Registry	单通日志由同一登记簿创建和收回
+media	MediaCoreMetrics MediaCoreRuntime	媒体运行时与该实例的指标采样

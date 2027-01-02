@@ -57,6 +57,7 @@ public final class PlaybookController {
 
     private static ResponseEntity<Object> error(int status, String error) { return reply(status, Map.of("error", error)); }
 
+    /** 读取分机、草稿、已发布版本和操作票。未启用返回 404，存储不可用返回 503。 */
     @GetMapping("/workspace")
     public ResponseEntity<Object> workspace(HttpServletRequest request) {
         if (!service.configured() || !ConsoleAccess.local(request, port)) return error(404, "剧本服务未启用");
@@ -86,6 +87,7 @@ public final class PlaybookController {
         return view;
     }
 
+    /** 用本机同源 JSON 和 X-Voice-Playbook 操作票提交指定剧本动作。正文上限 256 KiB。版本冲突返回 409，参数不合法返回 422。 */
     @PostMapping("/{operation}")
     public ResponseEntity<Object> execute(HttpServletRequest request, @PathVariable String operation) {
         if (!service.enabled() || !OPERATIONS.contains(operation)) return error(404, "操作未启用");

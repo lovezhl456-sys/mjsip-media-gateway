@@ -5,7 +5,7 @@
 ## 产品边界
 
 - FreeSWITCH 通过 SIP/UDP 和单路 IPv4 SDP 建立 `sendrecv` 媒体腿。
-- Media Core 的 `AudioChannel` 真实持有 RTP/RTCP socket、固定 jitter buffer、G.711 DSP、RTP 时钟和 RFC2833 OOB 链路。
+- Media Core 的 `AudioChannel` 真实持有 RTP/RTCP socket、音频通道、RTP 时钟与按键事件。每条接收腿在原固定缓冲和 `AudioPacketEngine` 之间二选一。
 - Gateway 通过每会话 `AudioSplitter` 连接电话 `AudioChannel` 与 Agent PCM source/sink。
 - Agent、ASR、TTS、EOU、TEN 通过网关自有端口收发 PCM。保留原有边界，禁止引入 MGCP、FreeTTS 或旧 JSR-309 适配层。
 - 每会话持有单调递增的 `generation`。打断会清空尚未取走的旧音频，并使正在混音、转码或等待发包的旧代次帧失效。打断成功返回后，网关的新 UDP 提交只接受当前代次。此前已交给 UDP 的包仍可能在网络、交换机或终端缓冲中播放。
@@ -13,19 +13,24 @@
 ## 技术基线
 
 - Java 21，Spring MVC/Tomcat。[父工程](pom.xml)固定框架版本，[网关模块](src/pom.xml)声明媒体依赖和依赖边界，[Media Core 构建脚本](scripts/bootstrap-media-core.sh) 固定其源码提交。
-- 电话侧音频：8kHz、16-bit LINEAR 内部帧、单声道、20ms；RTP 为 PCMU/PT0 或 PCMA/PT8。
+- 电话主通道使用 8 kHz 单声道 PCM16，每帧 20 ms。基础 RTP 使用 PCMU/PT0 或 PCMA/PT8。可选[扩展媒体](docs/architecture/playback.md)支持 G.722/PT9、G.729/PT18 和动态 PT 的 Opus。单源宽带另保留同一帧的 16 kHz 副本。
 - Agent 侧：PCM S16LE 单声道，8kHz 或 16kHz，默认 16kHz。
 
-网关设置 `RTP_IDLE_KEEPALIVE=true` 后，从 SIP ACK 开始在下行空闲时约每 250 毫秒补一帧 20 毫秒 G.711 静音。真实音频优先。入站 RTP 超时仍按收到的 RTP 包判断。
+网关设置 `RTP_IDLE_KEEPALIVE=true` 后，从 SIP ACK 开始在下行空闲时约每 250 毫秒按协商格式补一帧 20 毫秒静音。真实音频优先。入站 RTP 超时仍按收到的 RTP 包判断。
 
 `MEDIA_SCHEDULER_SHARDS` 默认 `1`，可配置为 `1`、`2` 或 `4`，且不得超过 `max(1, JVM 可用 CPU 数 / 2 向下取整)`。通话从媒体预留到资源回收固定归属一个分片。RTP 和独立 RTCP socket 使用各自的 Selector 轮询序列。Actuator 指标 `speech.gateway.media.shard.*` 和 `speech.gateway.media.udp.*` 提供分片占用、健康、阶段耗时、超期及 Selector 注册和轮询数据。
 
 ## REST 与媒体合同
 
-- `POST /v1/sessions`：手动创建 RTP 会话。
+- `POST /v1/sessions`：手动创建 RTP 会话。默认 PCMU。扩展包启用后还可指定 `G722`、`G729`、`OPUS`，手动 Opus 使用 PT111。
+- 建呼和打断使用 JSON 的协议字段名。建呼的 `remote_rtp_address` 必填。`model_sample_rate` 和 `telephone_event_payload_type` 须为整数，不接收小数、布尔值、数字字符串、未登记字段、重复键或拼接的第二份 JSON。例子见[手工会话回归](tests/media/extended/session_contract.py)。
+- 手工建呼先规范化 `call_id` 的首尾空白，校验远端、编码、电话事件负载和 8/16 kHz 采样率。非空 `call_id` 在未关闭时是幂等键。同参重试与首次创建均为 201，返回同一资源和 Location。可以省略 `id`，显式提供时必须与已有 ID 相同。默认编码为 PCMU，电话事件默认 PT 101，默认模型采样率取 Agent 配置。
+- 入站初始协商与刷新共用有效编码清单。包长为 10、30 或 40 毫秒时仅允许 G.711，宽带优先也不会保留不兼容的 Opus。仅有扩展编码且包长不兼容时拒绝协商。
+- 同键改变上述协商结果或试图复用 SIP 占用的键，返回 409 和 `{"error":"session_parameters_conflict"}`。非法采样率仍为 400。另一个键占用同一 ID 仍为 400。关闭中返回 503 和 `session_closing`，释放后可重建。空键不去重。SIP 的重传仍由原信令事务处理。
 - `GET /v1/sessions`、`GET /v1/sessions/{id}`：列出或查询会话。
-- `DELETE /v1/sessions/{id}`：关闭会话。已接通的 SIP 会话随后由网关发送 BYE。清理超过 6 秒时返回 HTTP 503，`error` 为 `cleanup_timeout`，后台继续回收，关闭期间保留会话 ID 和 Call-ID。媒体已关闭且媒体回调已退出时，业务清理异常仍会返回错误，会话 ID 和 Call-ID 可再次使用。
+- `DELETE /v1/sessions/{id}`：关闭会话。已接通的 SIP 会话随后由网关发送 BYE。清理超过 6 秒时返回 HTTP 503，`error` 为 `cleanup_timeout`，后台继续回收，关闭期间保留会话 ID 和 Call-ID。可选诊断快照失败会单独记录，不阻断媒体关闭。媒体已关闭且媒体回调已退出时，业务清理异常仍会返回错误，会话 ID 和 Call-ID 可再次使用。
 - `POST /v1/sessions/{id}/interrupt`：推进 generation 并清空旧音频。REST 或 Agent WebSocket 的外部打断成功后，切点前已解码但尚未投递的电话 PCM 不再送给 Agent 或模型。内部播放权切换和自然插话仍可连续收音。
+- 打断可以省略正文、提交空对象或只给 `reason`。显式给出的 `generation` 须为当前代次加一的正整数。`null`、0、未知字段和不符合类型的值会被拒绝，错误不会换代。REST 错误返回 400，媒体 WebSocket 返回 `error`，合法请求返回 `generation_changed`。兼容的转写双字段仅用于 `transcript`。
 - Live Client 外部打断会退役旧上游连接。新连接仅继承已交付的对话历史，切点后的语音按采集顺序补送，超过缓存边界显式报错。浏览器探针收到打断事件后静音，在本代首次播放的带内标记到达后恢复。
 - `GET /v1/sessions/{id}/media`：升级为单客户端 WebSocket。
 - `/actuator/health`、`/actuator/prometheus`：健康与 Micrometer 指标。
@@ -52,11 +57,17 @@ WebSocket binary message 沿用原 POC 的 28-byte 大端头部，PCM payload �
 | 20 | 4 | sample_rate |
 | 24 | 4 | payload_length |
 
-控制事件使用 JSON text message：`session_started`、`interrupt`、`generation_changed`、`dtmf`、`error`。
+控制事件采用 JSON 文本，类型为 `session_started`、`interrupt`、`generation_changed`、`dtmf`、`transcript` 和 `error`。
+
+`transcript` 过渡期发送两个同值的 ID 字段。新客户端读 `session_id`，兼容旧网关时回退到 `sessionId`，对不识别的附加字段应允许跳过。解码合同样本时两个字段不一致会被拒绝。其他消息的字段保持原样。
+
+```json
+{"type":"transcript","session_id":"demo","sessionId":"demo","generation":2,"text":"示例"}
+```
 
 | 方向 | binary | text |
 |---|---|---|
-| Gateway → Agent | `input_audio` | `session_started`、`generation_changed`、`dtmf`、`error` |
+| Gateway → Agent | `input_audio` | `session_started`、`generation_changed`、`dtmf`、`transcript`、`error` |
 | Agent → Gateway | `output_audio` | `interrupt` |
 
 浏览器 WebSocket Origin 默认仅允许 `http://127.0.0.1:*` 和 `http://localhost:*`；非浏览器 SDK 通常不携带 Origin。一个会话只允许一个 Agent WebSocket。
@@ -67,7 +78,7 @@ Agent 下行消息可以跨消息拼成一个 20 ms 音频帧。连接解除绑�
 
 ## SIP 与媒体协商
 
-MjSIP 管理 SIP/UDP，支持入站 INVITE、ACK、应答前 CANCEL、BYE 和 OPTIONS。协商为单路 IPv4 RTP/AVP，20 ms PCMU/PCMA，动态 telephone-event，RTCP 使用 RTP+1。带有不同媒体协商的 re-INVITE 返回 488。
+MjSIP 管理 SIP/UDP，支持入站 INVITE、ACK、应答前 CANCEL、BYE、OPTIONS、对话内 re-INVITE 和 UPDATE。协商为单路 IPv4 RTP/AVP，单声道。基础电话 PCMU/PCMA 上行支持 10、20、30、40 ms，内部播放与下行保持 20 ms。扩展包支持 G.722、G.729 和 `opus/48000/2`，按[线路策略](docs/deployment/configuration.md)选择。动态 telephone-event 采用 8 kHz，Opus 优先用同时提供的 48 kHz 事件。RTCP 使用 RTP+1。同源刷新可保留已选格式、事件映射和业务会话并更换许可端点、G.711 接收包长或方向。重复声明未选中的备选按键时钟不改变已选映射。不兼容的带 SDP 的 UPDATE 与 re-INVITE 均返回 488，原会话继续。详见[对话内换端与保持](docs/architecture/transport.md#对话内换端与保持)。
 
 配置 `gateway.routing.routes` 后，同一 SIP/UDP 端口按初次 INVITE 的 **Request-URI 用户部分**选择分机。FreeSWITCH 桥接目标示例为 `sofia/telephone/9910@127.0.0.1:5070`。未配置的被叫返回 404。已建立的 SIP 对话沿用创建时的路由，REST 直接建会话仍使用全局模式。SIP 分流会话在 REST 快照中提供 `called_number`。
 
@@ -91,6 +102,8 @@ gateway:
 
 收音时，抖动缓冲按连续的 RTP 时间戳排序，允许跨 32 位回绕的语音包乱序到达。RTCP 按 16 位 RTP 序号回绕统计接收进度，计算抖动时也使用回绕后的时间差。
 
+媒体周期名义间隔为 20 ms。调度延迟后沿用原计划追赶，相邻两轮的开始至少相隔 10 ms，每轮完成到下轮开始给异步回调至少 2 ms。网络收发队列按原有独立时钟运行。该约束防止连续补跑挤掉交接时间，不保证慢回调一定在窗口内结束。
+
 出站音频按网关的 20 ms 播放周期生成 RTP 时间戳，每通电话使用随机初始时间戳和序号。空闲期间采样时钟继续推进，序号保持原位；恢复发包时设置起声标记。
 
 每通电话的 RTP 发送端对相邻音频包保留至少 10 ms 的发送间隔。尚未到允许时刻的帧按序等待，共享媒体线程继续处理其他通话。打断时清除旧代待发帧。启用 SIP RTP 空闲保活时，接通后的前两个媒体轮次先发静音，已排队的有声帧随后按序发送。
@@ -103,7 +116,7 @@ gateway:
 
 - external 模式使用上述 WebSocket 音频协议。
 - cascade 模式按本地语音段请求 ASR/TTS，识别文本以 Gateway → Agent 的 JSON `transcript` 事件发布。
-- realtime 模式通过模型 WebSocket 发送和接收 24 kHz PCM，电话端仍走 8 kHz G.711。
+- realtime 模式通过模型 WebSocket 发送和接收 24 kHz PCM，基础电话端走 8 kHz G.711。
 - moss-realtime 模式以双向 16 kHz PCM 独立连接 MOSS Live。
 - streaming-cascade 模式以 8 kHz PCM 接腾讯和阿里，中间经业务 JSON-RPC 与 NDJSON 流。
 - cascade 和 realtime 模型回复每通电话最多保留 30 秒待播放音频，与 Agent 缓冲限额独立。级联 TTS 收到音频后即可排队，由 RTP 按 20 ms 播放；下载完成但仍有积压时，来电方插话也会清掉旧回复。

@@ -18,9 +18,9 @@ export function playbookMarkers(events){
    if(!event.turn||event.kind!=='playbook')continue
    const line=turns[event.turn-1]
    if(event.data?.event==='delivered'){
-     line.answer='完整提示已发出';line.delivered=event.at
+     line.answer='完整提示已发出';Object.assign(line,{delivered:event.at})
    }else if(event.data?.event==='prompt_revoked'){
-     line.answer='播报已中断';line.revoked=event.at
+     line.answer='播报已中断';Object.assign(line,{revoked:event.at})
    }
  }
  return {book:first.book,version:first.version,run,turns}

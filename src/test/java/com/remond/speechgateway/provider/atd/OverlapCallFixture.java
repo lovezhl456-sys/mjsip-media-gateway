@@ -6,7 +6,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 同一通电话的输入时钟、在播状态和事件回执。每个测试使用新实例。 */
-abstract class OverlapCallFixture implements AtdTurns.Sink {
+abstract class OverlapCallFixture implements TurnSink {
     final List<String> events=new ArrayList<>();
     long owner, now;
     boolean speaking=true;

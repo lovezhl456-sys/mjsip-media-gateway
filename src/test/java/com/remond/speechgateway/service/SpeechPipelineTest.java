@@ -70,9 +70,13 @@ class SpeechPipelineTest {
         AsrProvider healthy = (sessionId, generation, packet) -> accepted.incrementAndGet();
         SpeechPipeline pipeline = new SpeechPipeline(List.of(failing, healthy), List.of(), List.of());
 
-        pipeline.onAudio("session", 1, new PcmPacket(new byte[320], 8_000, 1));
-
-        assertThat(accepted).hasValue(1);
+        pipeline.onSessionStarted("session", 8000);
+        try {
+            pipeline.onAudio("session", 1, new PcmPacket(new byte[320], 8_000, 1));
+            org.awaitility.Awaitility.await().untilAsserted(() -> assertThat(accepted).hasValue(1));
+        } finally {
+            pipeline.onSessionClosed("session");
+        }
     }
 
     @Test

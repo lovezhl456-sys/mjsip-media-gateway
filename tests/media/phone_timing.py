@@ -8,13 +8,7 @@ import struct
 import time
 import wave
 
-from phone import Phone, sessions, wait_until
-
-
-def tone(payload):
-    if len(set(payload)) <= 3:
-        return None
-    return 25 * sum(bool((left ^ right) & 0x80) for left, right in zip(payload, payload[1:]))
+from phone import Phone, decode, sessions, tone_frequency, wait_until
 
 
 def receive(phone, inbound, deadline):
@@ -27,20 +21,8 @@ def receive(phone, inbound, deadline):
         if source == phone.remote_rtp and len(packet) == 172 and packet[1] & 127 == phone.payload_type:
             now, payload = time.monotonic(), packet[12:]
             inbound.append((now, payload))
-            return now, tone(payload)
+            return now, tone_frequency(payload, phone.codec)
     return None
-
-
-def decode(value, codec):
-    if codec == "PCMU":
-        value ^= 255
-        magnitude = ((value & 15) * 8 + 132) << ((value >> 4) & 7)
-        return (magnitude - 132) * (-1 if value & 128 else 1)
-    value ^= 85
-    exponent = (value >> 4) & 7
-    magnitude = (value & 15) * 16
-    magnitude = (magnitude + 264) << (exponent - 1) if exponent else magnitude + 8
-    return magnitude * (1 if value & 128 else -1)
 
 
 def record(path, outbound, inbound, codec):

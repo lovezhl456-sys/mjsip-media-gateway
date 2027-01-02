@@ -41,4 +41,23 @@ class WebRtcOfferTest {
             assertThatThrownBy(() -> WebRtcOffer.parse(bad, "c", "k")).isInstanceOf(IllegalArgumentException.class);
         }
     }
+
+    @Test @org.junit.jupiter.api.Tag("media-engine")
+    void dynamicOpusKeepsTheOriginalPtAndSelectsMatchingEvents() {
+        String old=System.getProperty("mjsip.media.codecs");
+        System.setProperty("mjsip.media.codecs","true");
+        try {
+            var offer=SDP.replace("SAVPF 8 0","SAVPF 123 8 0 101 110")+
+                    "a=rtpmap:123 opus/48000/2\r\na=fmtp:123 minptime=10;useinbandfec=1\r\n"+
+                    "a=rtpmap:110 telephone-event/48000\r\na=rtpmap:101 telephone-event/8000\r\n";
+            var rtc=WebRtcOffer.parse(offer,"c","k");
+            assertThat(rtc.codec()).isEqualTo("OPUS");
+            assertThat(rtc.format().fec()).isTrue();
+            assertThat(rtc.codecView()).contains("RTP/AVP 123 110","a=rtpmap:110 telephone-event/48000");
+            assertThat(WebRtcOffer.parse(offer,"c","k",false).codec()).isEqualTo("PCMU");
+            assertThatThrownBy(()->WebRtcOffer.parse(offer+"a=ptime:40\r\n","c","k")).isInstanceOf(IllegalArgumentException.class);
+        } finally {
+            if(old==null) System.clearProperty("mjsip.media.codecs");else System.setProperty("mjsip.media.codecs",old);
+        }
+    }
 }

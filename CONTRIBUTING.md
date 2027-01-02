@@ -6,6 +6,7 @@
 
 ## 版本验证
 
+按[合并与日常发布检查](docs/verification/quality.md)准备环境。先运行 `python3.12 -B -m scripts.quality portable`，独立环境的完整回归用 `python3.12 -B -m scripts.quality pr`。日常验收另用 `release` 生成与制品绑定的记录。开发定位请用 `./scripts/mvnw -Dtest=SessionLifecycleTest test`。更新测试清单需审查每项删除和新增。
 
 首次开发时，按 [构建与启动](README.md#构建与启动) 准备依赖。
 
@@ -30,6 +31,10 @@ Maven 校验依赖边界。网关、文字组件、网页拨测组件均需有�
 
 - SIP 或媒体变更通过实际 SIP/RTP 或调用方使用的入口验证。按影响检查建呼、重传、挂断、音频内容和顺序、DTMF、打断、交接、慢发送及停止恢复。涉及用户可听体验时，实际使用浏览器播放或回听录音。
 - 分别记录功能和性能结果，保留复现步骤或日志，并注明未覆盖的环境和路径。发现功能回归时，修复并重跑对应场景后方可合并或发布。
+
+## 接口与发布说明
+
+更改源码后按[接口生成与验证](docs/verification/quality.md#接口与文档一致性)核对 Javadoc、协议样本和控制台参考。用户可感知的变化补充到[待发布说明](docs/releases/unreleased.md)。[版本说明流程](docs/releases/README.md)区分本机草稿与公开仓标签历史。
 
 ## 提交约定
 

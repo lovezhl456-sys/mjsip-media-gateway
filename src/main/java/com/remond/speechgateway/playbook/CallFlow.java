@@ -4,6 +4,7 @@ import static com.remond.speechgateway.playbook.FlowPort.Action;
 import static com.remond.speechgateway.playbook.Playbook.Kind;
 import static com.remond.speechgateway.playbook.Playbook.Scene;
 
+import com.remond.speechgateway.digits.DigitCollector;
 import java.util.Map;
 import java.util.Set;
 
@@ -13,7 +14,7 @@ public final class CallFlow {
     private final Playbook book;
     private final FlowPort port;
     private final Booking booking;
-    private final StringBuilder digits = new StringBuilder();
+    private DigitCollector digits;
     private String scene = "", resume, collector, transaction = "none";
     private Scene node;
     private long serial, sequence, prompt, timer, deadline, action, seat, submitted;
@@ -72,11 +73,12 @@ public final class CallFlow {
         action = 0;
         retries = 0;
         deadline = 0;
-        digits.setLength(0);
+        if (digits!=null) digits.reset();
         confirmed = 0;
         if (node.kind() == Kind.MENU || node.kind() == Kind.COLLECT || node.kind() == Kind.BOOKING) resume = scene;
         switch (node.kind()) {
             case COLLECT -> {
+                digits=new DigitCollector(node.rule());
                 collector = scene;
                 say(node.say(), 0);
             }
@@ -136,6 +138,7 @@ public final class CallFlow {
     }
 
     private void say(String text, long revision) {
+        if (suspended) return;
         invalidate();
         confirmed = 0;
         confirming = revision;
@@ -193,7 +196,7 @@ public final class CallFlow {
     private void retry(String reason) {
         paused = false;
         invalidate();
-        digits.setLength(0);
+        if (digits!=null) digits.reset();
         deadline = 0;
         confirmed = 0;
         failures++;
@@ -208,21 +211,45 @@ public final class CallFlow {
         } else say(node.retrySay().isEmpty() ? node.say() : node.retrySay(), 0);
     }
 
-    private boolean available() { return !ended && node != null && node.kind() != Kind.SERVICE; }
+    private boolean suspended;
+
+    /** 人工控制切走播报权。坐席作业自行处理接管和回切，写操作仍以实际回执为准。 */
+    public void suspendControl() {
+        if (!available() || node.kind()==Kind.TRANSFER) return;
+        suspended=true;
+        invalidate();
+        confirmed=confirming=deadline=0;
+        if (digits!=null) digits.reset();
+        event("control_suspended",scene,0,"");
+    }
+
+    public void resumeControl() {
+        if (!suspended || ended) return;
+        suspended=false;
+        event("control_resumed",scene,0,"");
+        if (action!=0) return;
+        if (node.kind()==Kind.BOOKING && !booking.facts().values().isEmpty()) askBooking("");
+        else if (!node.say().isBlank()) say(node.say(),0);
+    }
+
+    private boolean available() { return !suspended && !ended && node != null && node.kind() != Kind.SERVICE; }
 
     public void key(String key) {
         if (!available() || key == null || !key.matches("[0-9*#]")) return;
         paused = false;
-        if (key.equals("*")) { cancel(); return; }
+        if (key.equals("*") && (node.kind()!=Kind.COLLECT || !node.rule().starClears())) { cancel(); return; }
         if (node.kind() == Kind.MENU) {
             if (node.target("key_" + key) == null) retry("invalid_key");
             else { failures = 0; go("key_" + key); }
         } else if (node.kind() == Kind.COLLECT && node.accept().contains("keypad")) {
-            if (key.equals("#")) { received(digits.toString(), "keypad"); return; }
-            invalidate();
-            // 溢出时仍等待结束键，整次输入只给一次错误提示。
-            if (digits.length() <= node.digits()) digits.append(key);
-            listen(true);
+            var input=digits.key(key);
+            switch (input.state()) {
+                case IGNORE -> { }
+                case MORE -> { invalidate(); listen(true); }
+                case CLEAR -> { invalidate(); listen(false); event("cleared",scene,0,"keypad"); }
+                case BACK -> cancel();
+                case COMPLETE, INVALID -> received(input.value(),"keypad");
+            }
         } else if (node.kind() == Kind.BOOKING) {
             retry("speech_required");
         }
@@ -287,10 +314,14 @@ public final class CallFlow {
     }
 
     private void received(String value, String channel) {
-        if (value.length() != node.digits()) { retry("invalid_digits"); return; }
+        var rule=node.rule();
+        event("digit_count",scene,value.length(),channel);
+        if (!rule.valid(value)) { retry("invalid_digits"); return; }
+        String target=rule.field().equals("extension") ? node.target("match_"+value) : node.target("valid");
+        if (target==null) { retry("unknown_extension"); return; }
         failures = 0;
         event("collected", scene, 0, channel);
-        go("valid", Map.of("order_suffix", value));
+        enter(target,"valid",action,rule.field().equals("order_suffix")?Map.of("order_suffix",value):Map.of());
     }
 
     private void edit(String utterance, String text, long atOnset) {
@@ -332,7 +363,7 @@ public final class CallFlow {
         scene = target;
         node = book.scene(target);
         action = deadline = confirmed = 0;
-        digits.setLength(0);
+        if (digits!=null) digits.reset();
         paused = true;
         listen(false);
     }

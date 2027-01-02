@@ -12,17 +12,10 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** 只为可接管的本机内线固定一组 RTP、RTCP、SIP 端口。单实例继续使用系统分配。 */
 record PeerSockets(DatagramSocket sip, PeerAudio media) implements AutoCloseable {
-    static final int FIRST = 47700;
-    static final int SLOTS = 128;
-    private static final AtomicInteger NEXT = new AtomicInteger(ThreadLocalRandom.current().nextInt(SLOTS));
-
-    static boolean validGroup(PeerHandoff.Binding saved) {
-        int base=saved.rtp();
-        return base>=FIRST && base<FIRST+SLOTS*4 && (base-FIRST)%4==0 && saved.sip()==base+2;
-    }
+    private static final AtomicInteger NEXT = new AtomicInteger(ThreadLocalRandom.current().nextInt(PeerBinding.SLOTS));
 
     static PeerSockets open(SpeechBackend.Output out, AtomicLong generation, PeerHandoff pair,
-                            PeerHandoff.Binding saved, AtomicBoolean closing) throws IOException, InterruptedException {
+                            PeerBinding saved, AtomicBoolean closing) throws IOException, InterruptedException {
         if (pair == null) {
             if (saved != null) throw new IOException("Unpaired dialog");
             return bind(out,generation,null,0);
@@ -30,9 +23,9 @@ record PeerSockets(DatagramSocket sip, PeerAudio media) implements AutoCloseable
         if (saved == null) {
             // 同一内线的托管引擎重启时才重新选端口。上一轮的套接字此时已关闭。
             pair.releasePorts();
-            int start = Math.floorMod(NEXT.getAndIncrement(), SLOTS);
-            for (int i=0; i<SLOTS && !closing.get(); i++) {
-                int base = FIRST + 4 * ((start+i) % SLOTS);
+            int start = Math.floorMod(NEXT.getAndIncrement(), PeerBinding.SLOTS);
+            for (int i=0; i<PeerBinding.SLOTS && !closing.get(); i++) {
+                int base = PeerBinding.FIRST + 4 * ((start+i) % PeerBinding.SLOTS);
                 if (!pair.reservePorts(base,false)) continue;
                 try {
                     return bind(out,generation,null,base);
@@ -43,7 +36,7 @@ record PeerSockets(DatagramSocket sip, PeerAudio media) implements AutoCloseable
             throw new BindException("No free local peer ports");
         }
         int base = saved.rtp();
-        if (!validGroup(saved))
+        if (!saved.validGroup())
             throw new IOException("Invalid port group");
         pair.reservePorts(base,true);
         // 仅允许确认原进程退出并独占认领的接手方短暂等待。始终重绑原三端口，不发 INVITE。
@@ -60,7 +53,7 @@ record PeerSockets(DatagramSocket sip, PeerAudio media) implements AutoCloseable
     }
 
     private static PeerSockets bind(SpeechBackend.Output out, AtomicLong generation,
-                                    PeerHandoff.Binding saved, int base) throws IOException {
+                                    PeerBinding saved, int base) throws IOException {
         var socket = new DatagramSocket(new InetSocketAddress("127.0.0.1",base==0 ? 0 : base+2));
         try {
             return new PeerSockets(socket,new PeerAudio(out,generation,saved,base));

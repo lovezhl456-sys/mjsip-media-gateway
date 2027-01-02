@@ -9,7 +9,7 @@ public final class Playbook {
     enum Kind { MENU, COLLECT, SAY, LOOKUP, TRANSFER, SERVICE, BOOKING, SUBMIT, END }
 
     record Scene(Kind kind, String say, Map<String, String> on, String afterSent, Set<String> accept,
-                 int digits, int timeoutMs, int gapMs, int retries, String retrySay) {
+                 com.remond.speechgateway.digits.DigitCollector.Rule rule, int digits, int timeoutMs, int gapMs, int retries, String retrySay) {
         Scene {
             on = Map.copyOf(on);
             accept = Set.copyOf(accept);

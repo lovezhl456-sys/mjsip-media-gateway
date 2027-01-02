@@ -22,12 +22,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 final class ReplyTurn implements BusinessReply.Events {
-    private static final int FRAME = StreamingSpeechCall.PCM_FRAME;
+    /** 回答只在所属通话的事件循环上推进；迟到回调必须同时匹配对象和代次。 */
+    interface Owner {
+        boolean dispatch(Runnable task);
+        ScheduledFuture<?> after(long milliseconds, Runnable task);
+        boolean isCurrent(ReplyTurn turn, long generation);
+        void replyFinished(ReplyTurn turn);
+        void replyFailed(ReplyTurn turn, String reason);
+    }
+
+    private static final int FRAME = StreamingResources.PCM_FRAME;
     private static final int PAUSE_READ_AT = 100;
     private static final int BUFFER_LIMIT = PAUSE_READ_AT + SdkConnection.MAX_BINARY / FRAME + 2;
     private static final int MEDIA_LOOKAHEAD = 3;
-    private final StreamingSpeech service;
-    private final StreamingSpeechCall call;
+    private final StreamingResources service;
+    private final Owner call;
     private final SpeechBackend.Output output;
     private final String sessionId;
     private final long generation;
@@ -53,7 +62,7 @@ final class ReplyTurn implements BusinessReply.Events {
     private boolean textReceived;
     private boolean ended;
 
-    ReplyTurn(StreamingSpeech service, StreamingSpeechCall call, SpeechBackend.Output output, String sessionId,
+    ReplyTurn(StreamingResources service, Owner call, SpeechBackend.Output output, String sessionId,
             long generation, long recognizedAt, long utteranceEnd) {
         this.service = service;
         this.call = call;
@@ -245,7 +254,7 @@ final class ReplyTurn implements BusinessReply.Events {
             byte[] frame = pcm.removeFirst();
             boolean audible = containsVoice(frame);
             inFlight.incrementAndGet();
-            if (!output.offerModelAudio(generation, frame, StreamingSpeechCall.RATE, () -> transmitted(audible))) {
+            if (!output.offerModelAudio(generation, frame, StreamingResources.RATE, () -> transmitted(audible))) {
                 inFlight.decrementAndGet();
                 service.count("tts_stale_frame");
                 failed("tts_playout_rejected");
@@ -370,7 +379,7 @@ final class ReplyTurn implements BusinessReply.Events {
                 sdk.setAppKey(service.settings().aliyunAppKey());
                 sdk.setVoice(service.settings().aliyunVoice());
                 sdk.setFormat(OutputFormatEnum.PCM);
-                sdk.setSampleRate(StreamingSpeechCall.RATE);
+                sdk.setSampleRate(StreamingResources.RATE);
                 sdk.setText(text);
                 synchronized (listener) {
                     // The SDK initializes its completion latch just after sending StartSynthesis.

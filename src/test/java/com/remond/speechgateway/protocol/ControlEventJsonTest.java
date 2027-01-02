@@ -38,6 +38,22 @@ class ControlEventJsonTest {
         assertThat(dtmf.path("duration_ms").asInt()).isEqualTo(100);
     }
 
+    @Test
+    void transcriptSupportsBothIdSpellingsButNeverTwoDifferentCalls() throws Exception {
+        var expected = new TranscriptEvent("demo-call", 3, "你好");
+        var wire = objectMapper.valueToTree(expected);
+        for (String key : java.util.List.of("session_id", "sessionId")) {
+            assertThat(wire.path(key).asText()).isEqualTo("demo-call");
+            var sample = """
+                    {"type":"transcript","%s":"demo-call","generation":3,"text":"你好"}
+                    """.formatted(key);
+            assertThat(objectMapper.readValue(sample, ControlEvent.class)).isEqualTo(expected);
+        }
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> objectMapper.readValue("""
+                {"type":"transcript","session_id":"a","sessionId":"b","generation":3,"text":"你好"}
+                """, ControlEvent.class)).hasRootCauseInstanceOf(IllegalArgumentException.class);
+    }
+
     private static Stream<Arguments> events() {
         return Stream.of(
                 Arguments.of(new SessionStartedEvent("demo-call", 1), "session_started"),
@@ -46,6 +62,7 @@ class ControlEventJsonTest {
                         new GenerationChangedEvent("demo-call", 2, "user_speech_started"),
                         "generation_changed"),
                 Arguments.of(new DtmfEvent("demo-call", 2, "5", 100), "dtmf"),
+                Arguments.of(new TranscriptEvent("demo-call", 3, "你好"), "transcript"),
                 Arguments.of(new ErrorEvent("unsupported control event"), "error"));
     }
 }

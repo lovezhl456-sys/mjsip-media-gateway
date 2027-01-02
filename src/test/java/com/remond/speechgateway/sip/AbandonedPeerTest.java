@@ -13,11 +13,11 @@ import org.junit.jupiter.api.io.TempDir;
 class AbandonedPeerTest {
     @TempDir Path root;
     private static final String ID="probe-"+"e".repeat(32), CODE="a".repeat(32);
-    private static final int RTP=PeerSockets.FIRST;
+    private static final int RTP=PeerBinding.FIRST;
     private static final long EXPIRED=Integer.MAX_VALUE;
 
-    private PeerHandoff.Binding state(long pid,int rtp,int sip) {
-        return new PeerHandoff.Binding(pid,1,sip,rtp,43400,false,UUID.randomUUID().toString(),
+    private PeerBinding state(long pid,int rtp,int sip) {
+        return new PeerBinding(pid,1,sip,rtp,43400,false,UUID.randomUUID().toString(),
                 "z9hG4bK"+UUID.randomUUID(),"remote",2,8);
     }
 

@@ -10,7 +10,13 @@ function timing(node,type){
   ${collecting?`<div class="pb-checks">
    <label><input type="checkbox" data-channel="keypad" ${hasKey?'checked':''}>按键输入</label>
    <label><input type="checkbox" data-channel="spoken_digits" ${node.accept.includes('spoken_digits')?'checked':''}>口述数字</label>
-  </div><small>井号结束输入，星号返回。话术可用 {{digits}} 表示位数。</small>`:''}
+  </div><small>话术可用 {{digits}} 表示主位数。</small>
+  <label>用途<select data-field="field">${options([['order_suffix','订单尾号'],['extension','内部分机目录'],['code','通用数字校验'],...(!['order_suffix','extension','code'].includes(node.field)?[[node.field,node.field]]:[])],node.field)}</select></label>
+  ${hasKey?`<div class="pb-pair"><label>收号结束<select data-field="keypad_finish">${options([['#','按井号'],['full','满位自动']],node.keypad_finish)}</select></label>
+  <label>星号操作<select data-field="star">${options([['back','返回'],['clear','清空']],node.star||'back')}</select></label></div>`:''}
+  ${node.keypad_finish!=='full'?`<label>其他允许位数<input data-field="also_digits" value="${esc(node.also_digits||'')}" placeholder="可选，用英文逗号分隔"></label>`:''}
+  ${node.field==='extension'?`<label>登记分机<input data-field="extensions" value="${Object.keys(node.on).filter(k=>k.startsWith('match_')).map(k=>k.slice(6)).join(',')}" placeholder="0066,0088"></label>
+  <small>下方为每个分机选择场景。未登记的号码按输入错误重试。</small>`:''}`:''}
   <div class="pb-pair">
    ${collecting?numberField('digits','号码位数',digits,1,18):''}
    ${numberField('retries','重试次数',node.retries??1,0,3)}
@@ -84,7 +90,7 @@ export function sceneForm(s,action){
 export function bookForm(s,create){
  return `<div class="pb-fields"><label>剧本名称<input required maxlength="40" autofocus name="name" value="${create?'':esc(s.form.name||s.form.id)}" placeholder="例如 营业时间咨询"></label>
   <label>剧本标识<input required maxlength="48" name="id" pattern="[a-z][a-z0-9_]{0,47}" value="${create?'':esc(s.form.id)}" placeholder="例如 business_hours"></label>
-  ${create?`<label>起点<select name="base"><option value="new">服务菜单模板</option><option value="copy">复制当前流程</option></select></label>`:
+  ${create?`<label>起点<select name="base"><option value="new">服务菜单模板</option><option value="directory">四位分机目录</option><option value="copy">复制当前流程</option></select></label>`:
      `<label>接通后的入口场景<select name="initial">${options(Object.entries(s.form.scenes).map(([id,node])=>[id,title(id,node)+' · '+id]),s.form.initial)}</select></label>
      <small>变更剧本标识将另存为新草稿。旧版本与号码绑定保留。</small>`}
   </div>`

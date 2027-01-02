@@ -9,6 +9,7 @@ from atd.playbook.fixture import Lab, hear, sent
 from atd.playbook.transfer import transfer
 from atd.playbook.business import orders, late, booking, late_booking
 from atd.playbook.catalog import publication, silence
+from atd.playbook.operations import controls, directory, cancel_race
 from phone import wait_until
 
 
@@ -58,7 +59,8 @@ def no_seat(lab):
 
 
 CASES = {"publication": publication, "silence": silence, "keypad": keypad, "spoken": spoken, "no_seat": no_seat, "transfer": transfer,
-         "orders": orders, "late": late, "booking": booking, "late_booking": late_booking}
+         "orders": orders, "late": late, "booking": booking, "late_booking": late_booking, "controls": controls,
+         "directory": directory, "cancel_race": cancel_race}
 
 
 def main():
@@ -68,7 +70,7 @@ def main():
     args = parser.parse_args()
     assert __debug__ and args.jar.is_file()
     for direct in (False, True):
-        selected = [name for name in args.cases if (name == "transfer") == direct]
+        selected = [name for name in args.cases if (name in {"transfer", "cancel_race"}) == direct]
         if not selected:
             continue
         with ExitStack() as stack:

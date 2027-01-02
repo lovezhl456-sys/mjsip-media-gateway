@@ -12,6 +12,28 @@ import static org.junit.jupiter.api.Assertions.*;
 class ReplyPolicyTest {
     private final ReplyPolicy policy=new ReplyPolicy("请用普通话回答。",true);
 
+    @Test void localDecisionPrecedesPreparationAndCanNeverSendDraftMessages() {
+        record Case(String question, boolean conflict, String localReason) {}
+        var table = List.of(
+                new Case("测得高度为三米，最应该买多长？", true, SpokenQuantity.REPEAT_SIZE),
+                new Case("测得高度为三米，最应该买多长？", false, ""),
+                new Case("刚才转的账到账了吗？", true, "没有收到办理结果"),
+                new Case("怎么折纸？", true, ""));
+        for (var row : table) {
+            var plan = policy.plan(Map.of("text", row.question(), "measurement_conflict", row.conflict()));
+            if (row.localReason().isEmpty()) {
+                assertEquals("", plan.localReply(), row.question());
+                assertFalse(plan.messages().isEmpty());
+                continue;
+            }
+            assertTrue(plan.localReply().contains(row.localReason()), row.question());
+            assertTrue(plan.messages().isEmpty());
+            assertEquals("", plan.preview("可以继续。"));
+            assertTrue(plan.approved("可以继续。", false, false).isEmpty());
+            assertEquals(List.of(plan.localReply()), plan.approved("可以继续。", true, false));
+        }
+    }
+
     @Test void ordinaryFollowUpUsesNewConstraintsWithoutRelyingOnOptionalFocus() {
         var original=Map.of("role","user","content","我想做点心，要怎么准备？");
         var ask=new HashMap<String,Object>(Map.of("text","家里没有烤箱怎么办？","transition","follow_up",

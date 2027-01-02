@@ -17,7 +17,7 @@ class DynamicEndTest {
         DISAGREE, TIMEOUT, STALE, REVISION, VERSION, LATE, ASIDE, QUIET_WORD, SINGLE_FRAME
     }
 
-    private static final class Replay implements AtdTurns.Sink {
+    private static final class Replay implements TurnSink {
         final DetectorEvents detector=new DetectorEvents();
         final NearSpeech vad=new NearSpeech();
         final AtdDialogue dialogue=new AtdDialogue();

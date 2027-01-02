@@ -1,5 +1,7 @@
 package com.remond.speechgateway.sip;
 
+import com.remond.speechgateway.diagnostics.signal.CallTrace;
+
 import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -19,6 +21,7 @@ import org.zoolu.net.UdpSocket;
 
 /** The server owns the socket. Each MjSIP provider uses this facade for outbound UDP. */
 final class SharedSipUdpTransport implements SipTransport, SipTransportListener, AutoCloseable {
+    CallTrace tracing = CallTrace.OFF;
     private static final Logger LOGGER = LoggerFactory.getLogger(SharedSipUdpTransport.class);
 
     private final IpAddress bindAddress;
@@ -80,12 +83,14 @@ final class SharedSipUdpTransport implements SipTransport, SipTransportListener,
             throw new IOException("SIP UDP transport unavailable");
         }
         current.send(new UdpPacket(msg.getBytes(), destination, port));
+        tracing.signal("udp","out",msg);
         return null;
     }
 
     @Override
     public synchronized void onReceivedMessage(SipTransport transport, SipMessage msg) {
         if (udp == transport && receiver != null) {
+            tracing.signal("udp","in",msg);
             receiver.accept(msg);
         }
     }

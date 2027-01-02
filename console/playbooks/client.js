@@ -18,8 +18,7 @@ export function client(showSeat){
    const result=await response.json().catch(()=>null)
    if(!response.ok||!result){
      const error=Error(result?.error||'暂时无法联系中控，请检查电话服务后再试。')
-     error.status=response.status
-     throw error
+     throw Object.assign(error,{status:response.status})
    }
    return result
  }

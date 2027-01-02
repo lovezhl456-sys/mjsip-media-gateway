@@ -28,7 +28,7 @@ class StreamingSpeechWorkerTest {
         var release = new CountDownLatch(1);
         var stopped = new CountDownLatch(1);
         var pending = new ArrayList<Future<?>>();
-        var service = new StreamingSpeech(settings, HttpClient.newHttpClient(), new ObjectMapper(), meters, false);
+        var service = new StreamingResources(settings, HttpClient.newHttpClient(), new ObjectMapper(), meters, false, null);
         try {
             for (int index = 0; index < 16; index++) {
                 service.openRecognition(() -> {

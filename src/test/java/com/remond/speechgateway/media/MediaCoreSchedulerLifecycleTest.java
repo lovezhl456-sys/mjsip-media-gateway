@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 import org.restcomm.media.core.network.deprecated.RtpPortManager;
@@ -21,6 +22,30 @@ import org.restcomm.media.core.scheduler.WallClock;
 class MediaCoreSchedulerLifecycleTest {
     private final PriorityQueueScheduler scheduler = new PriorityQueueScheduler(
             new WallClock(), 2, 1, "lifecycle-test", new PriorityQueueScheduler.Observer() {});
+
+    @Test
+    void lateMixerStillLeavesTimeForCallbacksBeforeCatchingUp() throws Exception {
+        var end = new AtomicLong();
+        var next = new AtomicLong();
+        var completed = new CountDownLatch(1);
+        scheduler.start();
+        try {
+            scheduler.submit(task(PriorityQueueScheduler.OUTPUT_QUEUE, () -> {
+                long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(85);
+                while (System.nanoTime() < until) LockSupport.parkNanos(until - System.nanoTime());
+                scheduler.submit(task(PriorityQueueScheduler.INPUT_QUEUE, () -> {
+                    next.set(System.nanoTime());
+                    completed.countDown();
+                }), PriorityQueueScheduler.INPUT_QUEUE);
+                end.set(System.nanoTime());
+            }), PriorityQueueScheduler.OUTPUT_QUEUE);
+            assertThat(completed.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(next.get() - end.get()).as("前一轮输出结束到下一轮输入的交接时间")
+                    .isGreaterThanOrEqualTo(TimeUnit.MILLISECONDS.toNanos(2));
+        } finally {
+            scheduler.stop();
+        }
+    }
 
     @Test
     void schedulerReusesTasksAndReapsWorkersAcrossTwentyStarts() throws Exception {

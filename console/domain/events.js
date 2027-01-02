@@ -6,7 +6,7 @@ export const stages = [
 ]
 const labels = {
  vad:{vad_start:'人声开始',vad_end:'人声结束',vad_limit:'人声区间达到记录上限',vad_unavailable:'人声检测不可用'},
- input: {playbook:'业务剧本事件',ws_first_rtp:'网页首个上行包',ws_media:'网页媒体统计',sip_invite:'收到来电',sip_setup:'建立会话',media_open:'媒体就绪',sip_answer:'接听响应',sip_ack:'接听确认',listen:'建立识别窗口',caller_start:'来电人开口',caller_end:'上行末声',ready:'中控就绪',near_candidate:'近端起音',media_summary:'媒体统计',last_voice:'Java 近端末声'},
+ input: {audio_quality:'收包与播放质量',acoustic_quality:'人声与回声处理',playbook:'业务剧本事件',ws_first_rtp:'网页首个上行包',ws_media:'网页媒体统计',sip_invite:'收到来电',sip_setup:'建立会话',media_open:'媒体就绪',sip_answer:'接听响应',sip_ack:'接听确认',listen:'建立识别窗口',caller_start:'来电人开口',caller_end:'上行末声',ready:'中控就绪',near_candidate:'近端起音',media_summary:'媒体统计',last_voice:'Java 近端末声'},
  atd:{
   ten_request:'TEN 复核句末',ten_finished:'TEN 判断已说完',ten_unfinished:'TEN 判断未说完',
   ten_wait:'TEN 提示等待，仅记录',ten_pending:'TEN 尚未返回，沿用原判断',ten_no_match:'TEN 无匹配转写',

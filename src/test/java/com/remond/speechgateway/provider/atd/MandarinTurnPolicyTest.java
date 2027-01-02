@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.*;
 
-class MandarinTurnPolicyTest implements AtdTurns.Sink {
+class MandarinTurnPolicyTest implements TurnSink {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final List<String> log = new ArrayList<>();
     private final AtdTurns turns = new AtdTurns(this,true,true,true,true,true);

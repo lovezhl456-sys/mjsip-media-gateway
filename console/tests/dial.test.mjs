@@ -201,3 +201,15 @@ for(const rate of [44100,48000])test(rate+' Hz 跨处理块时钟、抗混叠和
  clock.reset()
  for(let i=0;i<32;i++)assert.equal(clock.next(()=>0),0)
 })
+
+test('拨测只接受有效接通、结束与播放消息',async()=>{
+ const {callStatus,playbackMessage}=await import('../dial/messages.js')
+ assert.equal(callStatus({type:'connected',pt:8,journal:''},1.7).setup,2)
+ assert.equal(callStatus({type:'end',message:'完毕',error:false},0).error,false)
+ assert.throws(()=>callStatus({type:'connected',pt:12,journal:''},1))
+ assert.throws(()=>callStatus({type:'end',error:'false'},0))
+ for(const frames of [2,3,4,5])assert.equal(playbackMessage({type:'buffer',frames}).frames,frames)
+ assert.equal(playbackMessage({type:'clear',generation:7}).generation,7)
+ for(const msg of [null,{type:'unknown'},{type:'buffer',frames:6},{type:'buffer',frames:'3'},
+   {type:'clear',generation:0},{type:'clear',generation:1.3}])assert.throws(()=>playbackMessage(msg))
+})

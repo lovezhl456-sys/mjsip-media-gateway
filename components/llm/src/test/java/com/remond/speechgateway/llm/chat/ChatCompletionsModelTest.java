@@ -64,12 +64,9 @@ class ChatCompletionsModelTest {
                     Map.of("Workflow","voice.reply","Model","local-model","Provider","openai",
                             "Revision","24","Upstream-Reused","true").forEach((k,v)->headers
                             .append("X-Gateway-").append(k).append(": ").append(k.equals(mismatch)?"bad":v).append("\r\n"));
-                    var body=data.getBytes(StandardCharsets.UTF_8);
-                    var out=socket.getOutputStream();
-                    out.write(headers.append("Content-Type: text/event-stream\r\nContent-Length: ")
-                            .append(body.length).append("\r\n\r\n").toString().getBytes(StandardCharsets.US_ASCII));
-                    out.write(body);
-                    out.flush();
+                    headers.append("Content-Type: text/event-stream\r\nContent-Length: ")
+                            .append(data.getBytes(StandardCharsets.UTF_8).length).append("\r\n\r\n");
+                    LoopbackChatServer.completeResponse(socket, headers.toString(), data);
                     if (mismatch.isEmpty()) {
                         future.get(4,TimeUnit.SECONDS);
                         assertEquals("下午两点。",reply.toString());

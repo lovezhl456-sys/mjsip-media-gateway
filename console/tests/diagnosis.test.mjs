@@ -115,7 +115,7 @@ test('同题对比只接受同一个非空匹配键，不允许同一通与自�
  assert.equal(comparison(calls,'a','a').right.id,'b')
 })
 const fixture=process.env.ATD_CONSOLE_ARCHIVE
-test('本机合成通话逐轮核对，空答和下一问前尚未就绪的合成可区分',{skip:!fixture},()=>{
+if(fixture)test('[归档] 本机合成通话逐轮核对，空答和下一问前尚未就绪的合成可区分',()=>{
  const calls=JSON.parse(readFileSync(fixture)).calls.map(c=>analyze(c))
  const all=calls.flatMap(c=>c.turns)
  assert.equal(all.length,88)
@@ -139,7 +139,7 @@ test('首段准备的描述以提交前后为界，独立展示上游等待与�
  assert.match(c.issue.detail,/190 ms/)
 })
 
-test('同题追问比基线慢 876 毫秒，区分提前 6 毫秒提交和提交后多等 882 毫秒',{skip:!fixture},async()=>{
+if(fixture)test('[归档] 同题追问比基线慢 876 毫秒，区分提前 6 毫秒提交和提交后多等 882 毫秒',async()=>{
  const {baselineFor,pairedText}=await import('../domain/explanation.js')
  const calls=JSON.parse(readFileSync(fixture)).calls.map(c=>analyze(c))
  const current=calls.find(c=>c.id==='LunaNewH05AallPCMA')

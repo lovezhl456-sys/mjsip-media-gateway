@@ -90,9 +90,13 @@ final class LoopbackChatServer implements AutoCloseable {
         String location=status==307 ? "Location: /redirect\r\n" : "";
         String headers="HTTP/1.1 "+status+" Response\r\n"+location
                 +"Content-Type: "+type+"\r\nContent-Length: "+data.length+"\r\nConnection: keep-alive\r\n\r\n";
-        var out=socket.getOutputStream();
-        out.write(headers.getBytes(StandardCharsets.US_ASCII));
-        out.write(data);
+        completeResponse(socket, headers, body);
+    }
+
+    // 客户端可以在看到不匹配的响应头时立即关闭。完整响应一次写出，避免第二次写与预期关闭竞速。
+    static void completeResponse(Socket socket, String headers, String body) throws IOException {
+        var out = socket.getOutputStream();
+        out.write((headers + body).getBytes(StandardCharsets.UTF_8));
         out.flush();
     }
 

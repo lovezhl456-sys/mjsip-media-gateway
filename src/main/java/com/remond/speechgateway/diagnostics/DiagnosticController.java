@@ -63,12 +63,14 @@ public final class DiagnosticController {
                 "profile",profile,"missed",calls.missed(),"writePending",calls.unavailable()));
     }
 
+    /** 读取当前接听状态和在途通话摘要。诊断未开放时返回 404。 */
     @GetMapping("/live")
     public ResponseEntity<Object> live(HttpServletRequest req){
         if (!available(req))return failure(404,"not_available");
         return reply(200,state());
     }
 
+    /** 分页读取通话，limit 为 1 到 50，offset 为 0 到 1000000。越界返回 400，读槽满返回 429，存储失败返回 503。 */
     @GetMapping("/calls")
     public ResponseEntity<Object> history(HttpServletRequest req,
             @RequestParam(name="limit",defaultValue="32") int limit,
@@ -88,6 +90,7 @@ public final class DiagnosticController {
         } finally {readers.release();}
     }
 
+    /** 按诊断 ID 读取单通记录，先查在途再查存储。未找到返回 404，繁忙返回 429，存储失败返回 503。 */
     @GetMapping("/calls/{id}")
     public ResponseEntity<Object> detail(HttpServletRequest req,@PathVariable("id") String id){
         if (!available(req))return failure(404,"not_available");
@@ -99,6 +102,7 @@ public final class DiagnosticController {
             return failure(503,"history_unavailable");
         } finally {readers.release();}
     }
+    /** 读取检查通话的 WAV 音频。仅对允许回放的检查记录提供，未找到返回 404，读槽满返回 429。 */
     @GetMapping(value="/recording/{id}.wav",produces="audio/wav")
     public ResponseEntity<byte[]> recording(HttpServletRequest req,@PathVariable("id") String id){
         if (!available(req))return ResponseEntity.notFound().build();

@@ -1,8 +1,11 @@
 package com.remond.speechgateway.direct;
 
-import com.remond.speechgateway.config.DirectPolicy;
-import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.diagnostics.signal.CallTrace;
+
+import com.remond.speechgateway.routing.DirectPolicy;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import com.remond.speechgateway.playbook.runtime.SeatAccess;
+import com.remond.speechgateway.service.ControlFailure;
 import com.remond.speechgateway.service.GatewaySession;
 import com.remond.speechgateway.service.SessionManager;
 import com.remond.speechgateway.sip.DirectDirectory;
@@ -69,6 +72,7 @@ public final class CallControl implements SeatAccess {
         final String id = UUID.randomUUID().toString();
         final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         final GatewaySession origin;
+        final CallTrace.Leg trace;
         String target;
         Set<String> candidates;
         SeatLease lease;
@@ -81,6 +85,7 @@ public final class CallControl implements SeatAccess {
         java.util.function.BiConsumer<String, String> observer;
 
         void notifyFlow(String state, String reason) {
+            trace.event("transfer",state,id,Map.of("reason",reason));
             if (observer != null) observer.accept(state, reason);
         }
         GatewaySession leg;
@@ -98,6 +103,7 @@ public final class CallControl implements SeatAccess {
 
         Job(GatewaySession origin, String target, String route) {
             this.origin = origin;
+            trace = origin==null ? CallTrace.Leg.OFF : origin.trace().attempt(id);
             this.target = target;
             this.route = route;
         }
@@ -123,6 +129,7 @@ public final class CallControl implements SeatAccess {
         return s;
     }
 
+    /** 使用管理授权保持指定会话。返回 held 和当前音频代次。 */
     @PostMapping("/sessions/{id}/hold")
     public synchronized Map<String, Object> hold(@RequestHeader("Authorization") String key, @PathVariable String id) {
         authorize(key);
@@ -138,16 +145,22 @@ public final class CallControl implements SeatAccess {
         }
     }
 
+    /** 恢复由当前控制器保持的会话。成功返回 active 和当前音频代次，状态不匹配返回 409。 */
     @PostMapping("/sessions/{id}/resume")
     public synchronized Map<String, Object> resume(@RequestHeader("Authorization") String key, @PathVariable String id) {
         authorize(key);
         var s = source(id);
         if (held.get(id) != s) throw new ResponseStatusException(HttpStatus.CONFLICT);
-        s.resume();
-        held.remove(id);
+        try { s.resume(); }
+        catch (ControlFailure failure) {
+            if (failure.restored() || failure.ending()) held.remove(id, s);
+            throw failure;
+        }
+        held.remove(id, s);
         return Map.of("state", "active", "generation", s.generation());
     }
 
+    /** 从登记路由发起直连呼叫。返回任务状态，线路或目标未登记返回 404。 */
     @PostMapping("/calls")
     public synchronized View dial(@RequestHeader("Authorization") String key, @RequestBody Dial request) {
         authorize(key);
@@ -155,11 +168,37 @@ public final class CallControl implements SeatAccess {
         return submit(null, request.target(), request.route());
     }
 
+    /** 从已有会话转给指定目标。网关选择已配置的桥接线路，返回可持续查询的任务。 */
     @PostMapping("/sessions/{id}/transfer")
     public synchronized View transfer(@RequestHeader("Authorization") String key, @PathVariable String id,
             @RequestBody Dial request) {
         authorize(key);
         return submit(source(id), request.target(), directory.bridgeRoute());
+    }
+
+    public synchronized String operatorTransfer(GatewaySession origin) {
+        if (!available()) throw new IllegalStateException("未配置人工坐席");
+        var seat=directory.playbookSeat();
+        return submit(source(origin.id()),seat,directory.bridgeRoute(),seat.equals(assistanceSeat())).id();
+    }
+
+    public synchronized void releaseFor(GatewaySession s,boolean all) {
+        for (var job:jobs.values()) if (job.origin==s || job.leg==s) {
+            job.cancelled=true;
+            if (all && job.origin!=null && job.origin!=s) job.origin.endCall();
+        }
+    }
+
+    public synchronized String attempt(GatewaySession origin) {
+        return jobs.values().stream().filter(job -> job.origin==origin).map(job -> job.id).findFirst().orElse("");
+    }
+
+    public synchronized void cancelAttempt(GatewaySession origin,String id,boolean release) {
+        var job=jobs.get(id);
+        if (job==null || job.origin!=origin || (!release && "bridged".equals(job.state)))
+            throw new IllegalStateException("转接尝试已变化");
+        job.cancelled=true;
+        job.trace.event("transfer","cancelling",job.id,Map.of());
     }
 
     @Override public boolean available() {
@@ -196,6 +235,7 @@ public final class CallControl implements SeatAccess {
         return job.view(null);
     }
 
+    /** 获取任务的目标、发起会话、通话腿、当前状态和原因。未知任务返回 404。 */
     @GetMapping("/calls/{id}")
     public synchronized View get(@RequestHeader("Authorization") String key, @PathVariable String id) {
         authorize(key);
@@ -205,6 +245,7 @@ public final class CallControl implements SeatAccess {
         throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
 
+    /** 请求取消直连呼叫任务。返回任务视图，最终状态可按同一 ID 查询。 */
     @DeleteMapping("/calls/{id}")
     public synchronized View cancel(@RequestHeader("Authorization") String key, @PathVariable String id) {
         authorize(key);
@@ -274,6 +315,7 @@ public final class CallControl implements SeatAccess {
         return job.view(null);
     }
 
+    /** 使用坐席授权查询下一次来电、排队数量与忙闲状态，授权不符返回 403。 */
     @GetMapping("/seats/{seat}")
     public synchronized Waiting waiting(@RequestHeader("Authorization") String key, @PathVariable String seat) {
         if (!directory.seatAccess(seat, key)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
@@ -281,6 +323,7 @@ public final class CallControl implements SeatAccess {
     }
 
     // 在与提交、接听和结束相同的锁内先检查再订阅，防止错过到达的来电。
+    /** 查询下一次来电。队列空且坐席空闲时等待变更，已有来电或忙线时直接返回当前视图。 */
     @GetMapping("/seats/{seat}/next")
     public synchronized Object incoming(@RequestHeader("Authorization") String key, @PathVariable String seat) {
         Waiting current = waiting(key, seat);
@@ -320,6 +363,7 @@ public final class CallControl implements SeatAccess {
         return new Waiting(busy || pending.isEmpty() ? "" : pending.get(0).id, pending.size(), busy);
     }
 
+    /** 领取当前排队任务，返回本次接听凭据或配对接听信息。已被其他坐席领取时返回 409。 */
     @PostMapping("/seats/{seat}/{id}/accept")
     public synchronized Object accept(@RequestHeader("Authorization") String key,
             @PathVariable String seat, @PathVariable String id) {
@@ -346,6 +390,7 @@ public final class CallControl implements SeatAccess {
     }
 
     // 坐席已领取，但备用连接未建立。只能撤销本次尚未绑定的主票据。
+    /** 放弃未完成的接听预约。需同时提供坐席授权和本次接听票。 */
     @PostMapping("/seats/{seat}/{id}/abandon")
     public synchronized void abandon(@RequestHeader("Authorization") String key,
             @RequestHeader("X-Direct-Pickup") String ticket, @PathVariable String seat, @PathVariable String id) {
@@ -355,6 +400,7 @@ public final class CallControl implements SeatAccess {
                 && "answering".equals(job.state) && ticket.equals(job.ticket)) finish(job,"seat_setup_aborted");
     }
 
+    /** 拒绝队首的指定来电。队列已变化返回 409，其他可用坐席仍可继续接听。 */
     @PostMapping("/seats/{seat}/{id}/reject")
     public synchronized void reject(@RequestHeader("Authorization") String key,
             @PathVariable String seat, @PathVariable String id) {
@@ -503,7 +549,7 @@ public final class CallControl implements SeatAccess {
     private void run(Job job) {
         String reason = "setup_failed";
         try {
-            reason = outbound.run(job.target, job.route, job::stopping, leg -> connected(job, leg));
+            reason = outbound.run(job.target, job.route, job::stopping, leg -> connected(job, leg),job.trace);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             reason = "shutdown";
@@ -517,10 +563,11 @@ public final class CallControl implements SeatAccess {
     private synchronized void connected(Job job, GatewaySession leg) {
         job.leg = leg;
         if (job.stopping()) return;
+        if (job.trace != leg.trace()) job.trace.event("transfer","pickup",job.id,Map.of("peer",leg.trace().rootId()));
         if (job.origin != null) {
             leg.hold();
-            leg.bridgeTo(job.origin);
-            job.origin.bridgeTo(leg);
+            leg.bridgeTo(job.origin,job.id);
+            job.origin.bridgeTo(leg,job.id);
         }
         job.state = job.origin == null ? "connected" : "bridged";
         job.notifyFlow("bridged", "media_connected");
@@ -542,16 +589,25 @@ public final class CallControl implements SeatAccess {
         releasePass(job);
         if (job.lease!=null) job.lease.close();
         if (!"queued".equals(job.state) && !"reserved".equals(job.state)) occupied.remove(job.target);
-        if (job.origin != null && held.remove(job.origin.id(), job.origin) && job.origin.isActive()) {
+        boolean restored=false;
+        if (job.origin != null && held.remove(job.origin.id(), job.origin) && job.origin.isActive() && !job.origin.hangupRequested()) {
+            job.trace.event("transfer","resuming",job.id,Map.of());
             try {
                 job.origin.resume();
+                restored=job.origin.isActive();
             } catch (RuntimeException failed) {
-                // 不遗留无人应答的静音线路。
-                if (sessions.find(job.origin.id()).orElse(null) == job.origin) sessions.close(job.origin.id());
-                reason = "resume_failed";
+                if (failed instanceof ControlFailure change && change.restored()) {
+                    restored = job.origin.isActive();
+                } else {
+                    // 不遗留无人应答的静音线路，也不能关闭已经恢复的新代次。
+                    if (!job.origin.hangupRequested() && sessions.find(job.origin.id()).orElse(null) == job.origin)
+                        sessions.close(job.origin.id());
+                    reason = "resume_failed";
+                }
             }
         }
-        String outcome = "bridged".equals(job.state) ? "returned_to_ai" : job.cancelled ? "cancelled" : switch (reason) {
+        String outcome = "resume_failed".equals(reason) ? "resume_failed" :
+                job.origin!=null && !restored ? "origin_gone" : "bridged".equals(job.state) ? "returned_to_ai" : job.cancelled ? "cancelled" : switch (reason) {
             case "declined", "sip_603", "sip_403" -> "rejected";
             case "sip_486", "sip_600" -> "busy";
             case "queue_timeout", "no_response", "answer_timeout", "sip_408" -> "timeout";
@@ -560,7 +616,7 @@ public final class CallControl implements SeatAccess {
         };
         job.state = "ended";
         job.notifyFlow(outcome, reason);
-        transfers.publish(job.id, Map.of("state","active"));
+        transfers.publish(job.id, Map.of("state",restored?"active":"ended"));
         finished.put(job.id, job.view(reason));
         if (finished.size() > 128) finished.remove(finished.keySet().iterator().next());
     }

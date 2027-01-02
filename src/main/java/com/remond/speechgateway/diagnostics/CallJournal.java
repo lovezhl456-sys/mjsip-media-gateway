@@ -35,7 +35,7 @@ public final class CallJournal {
     private CallJournal(boolean check,String codec,long inviteNs,String release) {
         id=UUID.randomUUID().toString();
         source=check ? "check" : "daily";
-        this.codec="PCMA".equals(codec)||"PCMU".equals(codec) ? codec : "";
+        this.codec=codec != null && java.util.Set.of("PCMA","PCMU","G722","G729","OPUS").contains(codec) ? codec : "";
         this.release=release;
         long now=System.nanoTime();
         origin=now-inviteNs>=0 && now-inviteNs<60_000_000_000L ? inviteNs : now;
@@ -87,7 +87,7 @@ public final class CallJournal {
             if ("failed".equals(kind)) failed=true;
             boolean vital=switch(kind){
                 case "failed","empty","silent","commit","sentence_sent","first_content","first_sent","close",
-                     "queue_cleared","floor_taken","sip_end","media_summary" -> true;
+                     "queue_cleared","floor_taken","sip_end","media_summary","audio_quality","acoustic_quality" -> true;
                 default -> false;
             };
             // 临近上限保留终态和正文；明确提示证据截断，不在关键路径做 JSON 序列化。
@@ -105,9 +105,15 @@ public final class CallJournal {
             }
             if (data!=null && !data.isEmpty()) {
                 Map<String,Object> safe=new LinkedHashMap<>();
+                // 媒体终态包含接收、编解码、对端报告和样本计数。其余事件保留既有上限。
+                int maxFields = switch(kind) {
+                    case "audio_quality" -> 112;
+                    case "acoustic_quality" -> 80;
+                    default -> 32;
+                };
                 for (var field:data.entrySet()) {
                     String k=field.getKey();
-                    if (k==null || !ATTRIBUTE.matcher(k).matches() || safe.size()>=32) continue;
+                    if (k==null || !ATTRIBUTE.matcher(k).matches() || safe.size()>=maxFields) continue;
                     Object value=field.getValue();
                     if (value instanceof Number n && Double.isFinite(n.doubleValue()) || value instanceof Boolean
                             || value instanceof String s && LABEL.matcher(s).matches() && DiagnosticText.label(k)) {

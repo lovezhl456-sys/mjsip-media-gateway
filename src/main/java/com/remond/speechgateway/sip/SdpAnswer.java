@@ -1,5 +1,7 @@
 package com.remond.speechgateway.sip;
 
+import com.remond.speechgateway.domain.Codec;
+import com.remond.speechgateway.domain.CodecProfile;
 import java.util.Objects;
 import java.util.OptionalInt;
 
@@ -49,9 +51,10 @@ public final class SdpAnswer {
         if (telephoneEventPayloadType != null) {
             answer.append(' ').append(telephoneEventPayloadType);
         }
-        answer.append("\r\n")
-                .append("a=rtpmap:").append(codec.payloadType()).append(' ')
-                .append(codec.encodingName()).append("/8000\r\n");
+        var profile = CodecProfile.of(Codec.valueOf(codec.name()), codec.payloadType(), null);
+        answer.append("\r\n").append(profile.mapping()).append("\r\n");
+        String parameters = profile.parameters(true);
+        if (!parameters.isEmpty()) answer.append(parameters).append("\r\n");
         if (telephoneEventPayloadType != null) {
             answer.append("a=rtpmap:").append(telephoneEventPayloadType)
                     .append(" telephone-event/8000\r\n")

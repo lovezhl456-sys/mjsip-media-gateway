@@ -47,8 +47,8 @@ public record GatewayProperties(@Valid Sip sip, @Valid Media media, @Valid Agent
             @Min(value = 1, message = "RTP max-port 必须在 1..65535")
             @Max(value = 65_535, message = "RTP max-port 必须在 1..65535")
             int maxPort,
-            @Min(value = 0, message = "RTP jitter-buffer-ms 必须在 0..2000")
-            @Max(value = 2_000, message = "RTP jitter-buffer-ms 必须在 0..2000")
+            @Min(value = 0, message = "RTP jitter-buffer-ms 必须在 0..140")
+            @Max(value = BufferPolicy.LIMIT, message = "RTP jitter-buffer-ms 必须在 0..140")
             int jitterBufferMs,
             @Min(value = 1, message = "RTP timeout 必须在 1..3600 秒")
             @Max(value = 3_600, message = "RTP timeout 必须在 1..3600 秒")

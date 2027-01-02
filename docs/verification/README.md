@@ -1,6 +1,14 @@
 # 运行状态、时延和故障边界
 
+[回环与插件验证](../guides/quickstart.md)从隔离号码复现两段音频和打断。[回退轨迹](../operations.md#错误与回退证据)区分媒体名额归还、故障隔离与会话最终释放。
+
+[合并与日常发布检查](quality.md)列出构建配置、必测入口、合成夹具和验收记录。
+
+[转接与信令](../operations.md)逐条区分尝试、协议应答、媒体双向发送、主叫恢复和恢复后首段声音。没有媒体的尝试保留其 SIP 响应。页面提示丢失事件或存储异常时，不据此断言某次动作没有发生。
+
 [单通诊断](../diagnostics.md)从日常 9989 席位和已核验的合成录音读取证据。在「运行状态」核对本次启动的发布标识、实际开关、承接语、组件与上次自检。历史电话的模型取自该通记录。只有账本时不能由当前配置补出历史版本或接听结果。诊断库故障不应触发重新拨号。
+
+[媒体质量](../operations.md#阅读音频质量)使用在通数据或结束时的逐腿快照。`audio_quality` 记录本端队列、补偿、远端回授与编码前样本，`acoustic_quality` 记录有效声学块、降噪以外的前端处理和回退。详见[媒体回归](#媒体回归)。
 
 [技术文档](../README.md) · [架构图](../architecture/README.md) · [接口协议](../atd-cascade.md) · [部署参数](../deployment/configuration.md)
 
@@ -244,6 +252,33 @@ python3.12 -B tests/media/atd_gpt_phone.py "${args[@]}"
 | `ATD_TIMING … model` | 仅测试绑定启用。`draft` 标记是否起草。`warm` 为 0 未尝试、1 成功、2 失败。`warm_us` 是最近一次实际预连接耗时。`reused` 按租到的底层套接字与上次可观测连接是否相同判定，证据不足时省略 |
 | 文字阶段 | `queue_us` 是任务排队时间，`reserve_us` 与 `settle_us` 是预占和结算耗时。`http_at_us` 与 `first_at_us` 都从请求入队起算。两者的差包括连接和供应商出字等待，无法直接分解成纯模型推理耗时。只有本地答复的轮次标记 `reply_local`，没有文字请求 |
 | 时序和缺失 | 计时打印使用有界后台队列。用通话标识、请求所属轮次和单调时间关联，不能依据文件相邻行归属。缺失不能填为零，预热成功不代表正式请求复用。业务日志不包含转写、模型正文或凭据 |
+
+## 媒体回归
+
+macOS 的浏览器自检将网关子进程的 PATH 限定为系统目录，Java 仍用启动前选中的绝对路径。必须看到 ICE、DTLS 完成并收到双频返听，单看候选对连通不能作为通过依据。
+
+先按[扩展构建](../deployment/optional-media.md)执行 `-Pmedia-engine verify`。普通构建可验证无扩展时的 G.711 和原有接口。扩展回归额外检查原生加载、语音概率、双讲、重启、RTP 时钟和 RTCP 报告。以下命令在工程根目录执行，使用 JDK 21、Python 3.12、FFmpeg 和本机 libopus 共享库。若系统找不到动态库，可用 `TEST_OPUS_LIBRARY` 指定其路径。无需浏览器或日常模型。
+
+```bash
+source scripts/toolchain.sh
+cd tests/media
+python3.12 -B -m unittest atd.test_gpt_phone
+python3.12 -B -m extended
+python3.12 -B -m extended.interop
+python3.12 -B -m extended.interop --fixed
+```
+
+[扩展话机](../../tests/media/extended/__main__.py)用新回环实例和临时目录。G.722、G.729 由 FFmpeg 解码，Opus 用独立 libopus 句柄。逐一检查 SDP、RTP 时间戳、序号、音频频率、双方桥接与释放。另测 40 ms Opus 请求和仅 G.711 策略拒绝。单独对允许录音的宽带探针核对两种采样率、左右声道中的 4.6 和 5.1 kHz 标记以及原生帧数。停发后的三帧内允许补声，不能把它们计入原包数。G.729 上行测试音来自制品内的编码器。
+
+[调度交接回归](../../src/test/java/com/remond/speechgateway/media/MediaCoreSchedulerLifecycleTest.java)在媒体阶段注入一次 85 ms 停顿，复核输出结束到下轮输入的最短交接时间。结合[真实 RTP 发包测试](../../src/test/java/com/remond/speechgateway/media/MediaCoreRtpIntegrationTest.java)核对持续音频的序号、时间戳、发送节拍和发送回调。调度停顿与主动静音抑制分开分析。
+
+[双时钟重协商](../../tests/media/extended/interop.py)在宽带优先的临时分机同时声明 Opus、G.711 和两种电话事件。10、30、40 ms 各验 PCMA 和 PCMU。重发相同 re-INVITE 检查幂等，撤掉已用的 8 kHz 电话事件检查 UPDATE 返回 488。拒绝前后各发送 12 个顺序音调，信令往返期间话机按原时钟发送静音 RTP，第二组音调发送前必须已收到回执。核对所有标记音和跨段时间戳，再用原载荷号复核按键去重与资源释放。
+
+[变长话机](../../tests/media/extended/interop.py)使用 10、20、30、40 ms 的 PCMA 与 PCMU。核对上下行时间戳、两种时钟策略、标记音顺序、换端后旧端口无音、保持方向、全零地址、异常提议拒绝、重传、UPDATE、按键去重及会话释放。发端最大定时偏差单列，避免把测试进程迟发计作网关处理时间。
+
+[浏览器验收](../../tests/direct/browser/verify.py)提供 `rtc` 和 `load`。前者连续两次使用控制台同一自检模块，核对缺票、无效 SDP、过期编号及媒体余量。后者核对多个独立返听频率、实际选路和收包。默认只用本机直连。中继验收需自行启动只接受本机测试的 TURN 服务，提供 `RTC_TEST_TURN_PORT` 与私有环境变量 `RTC_TEST_TURN_SECRET`，再运行 `python3.12 -B tests/direct/browser/verify.py load rtc`。此模式必须实际选中 relay。退出后删除临时凭据并关闭独立测试服务。公网 NAT、免提扬声器与真人双讲仍需按实际设备核对。
+
+按下文的隔离 MySQL 条件准备 `MYSQL_HOME`。在 `tests/media` 下运行 `python3.12 -B -m extended.digits`，使用测试剧本发送 8 kHz 与 48 kHz 电话事件，核对一次按键只触发一次菜单跳转并实收回应。设置 `MJSIP_TEST_MEDIA_ENGINE=1` 可让原有 `atd.playbook`、`atd_fault_loopback.py` 和直连浏览器测试在隔离网关启动时启用媒体扩展。用 `DIRECT_JAR` 明确选择同一份待验制品。
 
 ## 可选媒体与直连验证
 

@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /** 只有隔离拨测显式启用。只记次数和时序，禁止记录音频、任务、模型原文和凭据。 */
-final class PhoneEvidence implements AtdSpeechCall.Monitor {
+final class PhoneEvidence implements AtdObserver {
     private static final Set<String> MARKS=Set.of(
             "ten_request","ten_finished","ten_unfinished","ten_wait","ten_pending","ten_no_match",
             "ten_late","ten_unavailable","ten_hold","ten_release","ten_shadow_hold","ten_resumed",
@@ -40,18 +40,18 @@ final class PhoneEvidence implements AtdSpeechCall.Monitor {
             "unauthorized","ready","failed","cancelled");
     private static final Set<String> AUDIO_CLOCKS=Set.of("queued_at_us","started_at_us","finished_at_us",
             "decision_at_us","final_at_us","authorized_at_us");
-    private static final AtdSpeechCall.Monitor NONE=new AtdSpeechCall.Monitor(){};
+    private static final AtdObserver NONE=new AtdObserver(){};
     private final String channel=UUID.randomUUID().toString();
     private final String pin;
     private final PrintStream out;
     private final LongSupplier clock;
 
-    static AtdSpeechCall.Monitor local() {
+    static AtdObserver local() {
         return select(System.getenv("MJSIP_ATD_TEST_PIN"),System.getenv("SIP_BIND_IP"),
                 System.getenv("RTP_BIND_IP"),System.getenv("HTTP_BIND_IP"),System.out,System::nanoTime);
     }
 
-    static AtdSpeechCall.Monitor select(String pin,String sip,String rtp,String http,PrintStream out,LongSupplier clock) {
+    static AtdObserver select(String pin,String sip,String rtp,String http,PrintStream out,LongSupplier clock) {
         if (pin==null || pin.isEmpty())return NONE;
         if (!pin.matches("[0-9a-f]{64}") || !"127.0.0.1".equals(sip)
                 || !"127.0.0.1".equals(rtp) || !"127.0.0.1".equals(http))

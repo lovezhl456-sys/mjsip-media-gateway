@@ -39,6 +39,10 @@ case "${ATD_TURN_POLICY:-standard}" in
             echo '当前制品没有本策略需要的语音和上下文组件。' >&2; exit 1;
         }
         args=(@docs/deployment/experience.args)
+        # 媒体策略和既有 ATD 参数独立。带原生包的受管版本默认启用三项，普通包沿用基础电话。
+        if [[ "$entries" == *"/native-media/libmjsip_media."* ]]; then
+            args+=(-Dmjsip.media.adaptive=true -Dmjsip.media.codecs=true -Dmjsip.media.frontend=balanced)
+        fi
         if [[ -n "${MJSIP_ATD_ACK_DIR:-}" ]]; then args+=(-Dmjsip.atd.localAck=true); fi
         ;;
     *) echo 'ATD_TURN_POLICY 只能取 standard、p0、followup、compact 或 experience。' >&2; exit 2 ;;
@@ -65,6 +69,7 @@ routes=('--gateway.routing.routes[9989].mode=atd-cascade')
 if [[ -n "${MJSIP_PLAYBOOK_DIR:-}" ]]; then
     [[ "$MJSIP_PLAYBOOK_DIR" = /* ]] || { echo '剧本目录必须是绝对路径' >&2; exit 2; }
     routes+=('--gateway.routing.routes[9988].mode=atd-cascade' '--gateway.routing.routes[9988].playbook=true'
+        "--gateway.operations.directory=$MJSIP_PLAYBOOK_DIR/operations"
         "--gateway.playbooks.directory=$MJSIP_PLAYBOOK_DIR" '--gateway.playbooks.seed-number=9988')
     if [[ -n "${MJSIP_PLAYBOOK_FILE:-}" ]]; then routes+=("--gateway.playbooks.seed-file=$MJSIP_PLAYBOOK_FILE"); fi
 fi

@@ -18,7 +18,9 @@ export function inspectCall(c,requested,s,near){
    position=ms
    const head=q('playhead')
    if(!head)return
-   const {from,to}=head.closest('.water').dataset
+   const rail=head.closest('.water')
+   if(!(rail instanceof HTMLElement))return
+   const {from,to}=rail.dataset
    const value=(ms-Number(from))/(Number(to)-Number(from))
    head.hidden=value<0||value>1
    head.style.left=100*Math.min(1,Math.max(0,value))+'%'
@@ -30,7 +32,8 @@ export function inspectCall(c,requested,s,near){
  }
  function showEvents(){
    q('events').innerHTML=eventList(c,t,opt)
-   document.querySelector('select[name="stage"]').value=opt.stage
+   const selector=document.querySelector('select[name="stage"]')
+   if(selector instanceof HTMLSelectElement)selector.value=opt.stage
    reveal()
  }
  function draw(){

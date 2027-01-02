@@ -5,6 +5,7 @@ import io
 import threading
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
@@ -20,7 +21,8 @@ class MockModels:
         self.released = asyncio.Event()
         self.released.set()
         self.closed = False
-        self.output = b"\x01\x00" * 480
+        self.deferred_asr = False
+        self.output: bytes | Exception = b"\x01\x00" * 480
 
     async def load(self):
         pass
@@ -340,7 +342,7 @@ class Detector(unittest.IsolatedAsyncioTestCase):
     async def test_engine_error_releases_without_transcript(self):
         def fail(_pcm, _playing):
             raise RuntimeError("sensitive detail")
-        self.pool.engine.step=fail
+        self.enterContext(patch.object(self.pool.engine, "step", fail))
         ws=await self.client.ws_connect(self.url)
         await ws.receive_json()
         await ws.send_bytes(bytes(17*640))

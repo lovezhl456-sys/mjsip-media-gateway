@@ -30,22 +30,22 @@ export async function refresh(s,more=false){
    const status=getJSON('seat.json').catch(()=>null)
    const history=status.then(seat=>stopped(seat)?null:getJSON('api/calls?limit=50&offset='+offset))
    const tasks=[history,status,more?Promise.resolve({calls:s.archive}):getJSON('archive/calls.json')]
-   const [rows,seat,replay]=await Promise.allSettled(tasks)
+   const [rows,seat,replay]=(await Promise.allSettled(tasks)).map(result=>result.status==='fulfilled'?result.value:null)
    s.errors=[]
-   if(rows.value?.calls){
-     const {calls,total,...live}=rows.value
+   if(rows?.calls){
+     const {calls,total,...live}=rows
      s.total=total;s.rows=more?[...s.rows,...calls]:calls;s.offset=offset+calls.length;s.live=live
      s.revision=revision(live)
-   }else if(stopped(seat.value)){
+   }else if(stopped(seat)){
      s.live=null
      s.errors.push('日常中控已停止，实时追踪暂停')
    }else{
      s.live=await getJSON('api/live').catch(()=>null)
      s.errors.push(s.live?'历史库暂不可用':'追踪服务未连接')
    }
-   if(seat.value)s.seat=seat.value
+   if(seat)s.seat=seat
    else {s.seat=null;s.errors.push('未读到席位状态')}
-   if(replay.value?.calls)s.archive=replay.value.calls
+   if(replay?.calls)s.archive=replay.calls
    else s.errors.push('合成回放暂不可用')
    s.initial=false;s.updated=Date.now()
    aggregate(s)

@@ -10,7 +10,7 @@ class QuestionTimingTest {
     private static final ObjectMapper JSON=new ObjectMapper();
     private static final String QUESTION="周末想去爬山，应该准备什么？";
 
-    private static final class Call implements AtdTurns.Sink {
+    private static final class Call implements TurnSink {
         final AtdTurns turns;
         final NearSpeech vad=new NearSpeech();
         final List<String> actions=new ArrayList<>(), traces=new ArrayList<>();

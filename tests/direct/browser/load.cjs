@@ -31,10 +31,13 @@ async function run(){
        osc.frequency.value=freq;gain.gain.value=.28;
        osc.connect(gain);gain.connect(mic);osc.start();
        const dial={i,freq,hz:[]};
+       const options=await fetch(base+"/direct/ice",{method:"POST",headers:{"X-Voice-ICE":"1"}});
+       if(!options.ok||options.headers.get("cache-control")!=="no-store")throw Error("ICE 配置未获授权");
+       const peerConnectionConfiguration=await options.json();
        const ua=new SIP.UserAgent({uri:SIP.UserAgent.makeURI("sip:load-"+i+"@127.0.0.1"),
          logLevel:"error",logConfiguration:false,transportOptions:{server:base.replace("http:","ws:")+"/direct/sip"},
          sessionDescriptionHandlerFactory:SIP.Web.defaultSessionDescriptionHandlerFactory(()=>Promise.resolve(mic.stream.clone())),
-         sessionDescriptionHandlerFactoryOptions:{iceGatheringTimeout:1800,peerConnectionConfiguration:{iceServers:[]}}});
+         sessionDescriptionHandlerFactoryOptions:{iceGatheringTimeout:2200,peerConnectionConfiguration}});
        await ua.start();
        const session=new SIP.Inviter(ua,SIP.UserAgent.makeURI("sip:9901@127.0.0.1"),{
          sessionDescriptionHandlerOptions:{constraints:{audio:true,video:false}}});
@@ -66,7 +69,14 @@ async function run(){
        for(const call of calls)call.dial.hz.push(await measure(call));
      }
      for(const call of calls) {
-       const stat=[...(await call.pc.getStats()).values()].find(s=>s.type==="inbound-rtp");
+       const stats=await call.pc.getStats(), all=[...stats.values()];
+       const stat=all.find(s=>s.type==="inbound-rtp");
+       const transport=all.find(s=>s.type==="transport" && s.selectedCandidatePairId);
+       const pair=stats.get(transport?.selectedCandidatePairId);
+       const local=stats.get(pair?.localCandidateId);
+       if(pair?.state!=="succeeded"||!local)throw Error("缺少实际选路记录");
+       call.dial.candidate=local.candidateType;
+       call.dial.protocol=local.relayProtocol||local.protocol;
        const {packetsReceived,packetsLost,concealedSamples,jitter}=stat;
        Object.assign(call.dial,{packetsReceived,packetsLost,concealedSamples,jitter,
           connected:call.pc.connectionState==="connected"});
@@ -83,6 +93,8 @@ async function run(){
    assert.equal(result.ended.browserCalls,0);
    assert.equal(result.admitted.freeMediaSlots+count,result.ended.freeMediaSlots);
    for(const r of result.calls){
+     if(process.env.RTC_RELAY_REQUIRED==="1")assert.equal(r.candidate,"relay");
+     else assert(["host","prflx"].includes(r.candidate),r.candidate);
      assert(r.connected&&r.packetsReceived>=seconds*48);
      assert.equal(r.packetsLost,0);
      assert(r.hz.every(h=>Math.abs(h-r.freq)<35),JSON.stringify(r));

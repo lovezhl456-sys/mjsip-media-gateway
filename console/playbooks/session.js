@@ -1,4 +1,4 @@
-import {normalize,fresh,scene,rename,validId,incoming,changeTarget} from './model.js'
+import {normalize,fresh,directory,scene,rename,validId,incoming,changeTarget} from './model.js'
 import {stepFor,examples} from './simulator.js'
 
 // 所有写操作携带编辑起点的修订号。刷新运行记录或看历史版本不推进编辑起点。
@@ -118,7 +118,7 @@ export class Session {
      const name=values.name.trim()
      if(!name)throw Error('请填写剧本名称。')
      if(action==='new'){
-       this.form=values.base==='copy'?{...structuredClone(this.form),id,name,version:1}:fresh(id,name)
+       this.form=values.base==='copy'?{...structuredClone(this.form),id,name,version:1}:values.base==='directory'?directory(id,name):fresh(id,name)
        this.selected=this.form.initial
        this.tab='design';this.search='';this.undo=[];this.redo=[];this.changed()
      }else this.edit(()=>Object.assign(this.form,{id,name,initial:values.initial}))
@@ -145,7 +145,24 @@ export class Session {
      const node=this.form.scenes[this.selected]
      if(field){
        if(field==='digits')node.pattern='^[0-9]{'+value+'}$'
-       else if(!value&&['say','retry_say'].includes(field))delete node[field]
+       else if(field==='extensions'){
+         const keys=[...new Set(value.split(/[,， ]+/).filter(k=>/^[0-9]{1,18}$/.test(k)))]
+         if(keys.length>32)throw Error('最多登记 32 个分机。')
+         const other=Object.entries(node.on).filter(([event])=>!event.startsWith('match_'))
+         node.on=Object.fromEntries([...keys.map(k=>['match_'+k,node.on['match_'+k]||this.form.initial]),...other])
+       }else if(field==='field'){
+         node.field=value
+         if(value==='extension'){
+           delete node.on.valid
+           node.pattern='^[0-9]{4}$'
+           node.on.match_0066=this.form.initial
+         }else{
+           for(const k of Object.keys(node.on))if(k.startsWith('match_'))delete node.on[k]
+           node.on.valid??=this.form.initial
+         }
+       }
+       else if(field==='keypad_finish'&&value==='full'){node.keypad_finish=value;delete node.also_digits}
+       else if(!value&&['say','retry_say','also_digits'].includes(field))delete node[field]
        else node[field]=value
      }
      if(channel){
@@ -153,8 +170,8 @@ export class Session {
        if(checked)list.add(channel);else list.delete(channel)
        if(!list.size)throw Error('请至少保留一种收号方式。')
        node.accept=[...list]
-       if(!list.has('keypad')){delete node.keypad_finish;delete node.inter_digit_timeout_ms}
-       else node.keypad_finish='#'
+       if(!list.has('keypad')){delete node.keypad_finish;delete node.inter_digit_timeout_ms;delete node.star}
+       else node.keypad_finish??='#'
      }
      if(route)changeTarget(node,route,value)
      if(drop)delete node.on[drop]

@@ -139,7 +139,7 @@ async def fail(ws, code):
 
 def application(pool, short, voice, bits, *, initializer=None):
     app = web.Application(middlewares=[local_only])
-    live = set()
+    live: set[web.WebSocketResponse] = set()
 
     async def health(_request):
         busy = pool.slot.locked()

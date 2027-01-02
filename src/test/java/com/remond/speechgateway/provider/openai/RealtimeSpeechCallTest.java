@@ -48,7 +48,7 @@ class RealtimeSpeechCallTest {
         WebSocket socket = transport.socket();
         var stalled = new CompletableFuture<WebSocket>();
         when(socket.sendText(anyString(), eq(true)))
-                .thenReturn(CompletableFuture.completedFuture(socket), stalled);
+                .thenReturn(CompletableFuture.completedFuture(socket)).thenReturn(stalled);
         try (var call = openCall(transport, new ObjectMapper(), mock(SpeechBackend.Output.class))) {
             call.onOpen(socket);
             call.onText(socket, "{\"type\":\"session.updated\"}", true);

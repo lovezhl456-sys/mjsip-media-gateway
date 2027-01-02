@@ -8,7 +8,7 @@ export const parallel={
  lead:'各路按自己的节拍工作。Java 收到一条结果就核对一次当前窗口和播放状态，无需等所有模型返回。',
  nodes:[
   take(call,'phone'),take(call,'media'),
-  node('split','filters','回声过滤与分流','8 → 16 kHz','AtdSpeechCall / TelephoneEcho','终端发来 PCMA 或 PCMU。每 20 ms 解码 160 个 8 kHz 采样点，先在电话窄带上滤除本通已播放声音。','WebRTC VAD 使用滤波后的 8 kHz 帧。重采样的 16 kHz 帧供近端检测、判轮和独立转写窗口使用，声纹按有效片段累积。','同一次近端起声会影响旧答、切窗与末音复核。单个 VAD 标记不会直接触发正式提交。','standalone/caller'),
+  node('split','filters','回声过滤与分流','8 / 16 kHz','AtdSpeechCall / TelephoneEcho','每 20 ms 用 8 kHz 参考检测本通已经播放的回声。收到可用的宽带帧时，同时保留 16 kHz 原音。','WebRTC VAD 使用滤波后的 8 kHz 帧。TinySilero 在 16 kHz 分支估计人声，均衡模式的 AGC2 只调整识别副本。补偿帧不提供起声证据。','同一次近端起声会影响旧答、切窗与末音复核。单个 VAD 标记不会直接触发正式提交。','standalone/caller'),
   take(turn,'vad'),take(turn,'fish'),
   node('main','bubble','主 ASR','Qwen3-ASR','RecognitionWindow / Qwen3-ASR-0.6B','16 kHz 的主识别窗口，按 from 与 through 取音。主窗口最多 90 秒，另留 3.2 秒判轮余量。','按需刷新部分稿和定稿。只保留最新待刷位置。完全相同的音频可复用结果，定稿可提升相同在途任务的优先级。','末音覆盖不足或否定、数字被修订时重新复核。主识别和正式 TTS 共用设备调度，短段识别走独立 CPU 队列。','standalone/audio'),
   take(turn,'ten'),

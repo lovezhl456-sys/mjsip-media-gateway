@@ -11,9 +11,8 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /** 用户明确说出的预约条件与格式要求。只在正式提交时更新，不从助手的猜测反推事实。 */
-record TaskState(Map<String,Slot> fields, Set<String> pending, boolean booking,
+record TaskState(Map<String,TaskSlot> fields, Set<String> pending, boolean booking,
                  boolean suspended, boolean withdrawn, int words, boolean pickup, PreferenceHistory history, PreferenceCoverage coverage, List<String> alternatives) {
-    record Slot(String value,long version,String previous) {}
     record Update(TaskState next,boolean visible,int wordLimit,boolean recall,String event,RequestDetails details,PreferenceEdit.Kind edit,boolean restart) {
         Map<String,Object> facts() {
             Map<String,String> named=new LinkedHashMap<>();
@@ -148,7 +147,7 @@ record TaskState(Map<String,Slot> fields, Set<String> pending, boolean booking,
         return Integer.parseInt(s);
     }
 
-    private static void extract(Map<String,Slot> next,Set<String> pending,String text,long version,String key,Pattern pattern,
+    private static void extract(Map<String,TaskSlot> next,Set<String> pending,String text,long version,String key,Pattern pattern,
                                 boolean focus,List<String> superseded) {
         var m=pattern.matcher(text);
         int end=-1;
@@ -176,7 +175,7 @@ record TaskState(Map<String,Slot> fields, Set<String> pending, boolean booking,
             }
             end=m.end();
             if (NEGATION.matcher(prefix).find()) {
-                Slot old=next.get(key);
+                TaskSlot old=next.get(key);
                 if (old==null || (focus ? PreferenceValue.same(old.value(),value) : old.value().equals(value))) {
                     next.remove(key);
                     pending.add(key);
@@ -185,7 +184,7 @@ record TaskState(Map<String,Slot> fields, Set<String> pending, boolean booking,
                 var old=next.get(key);
                 pending.remove(key);
                 if (old==null || !old.value().equals(value))
-                    next.put(key,new Slot(value,version,old==null ? "" : old.value()));
+                    next.put(key,new TaskSlot(value,version,old==null ? "" : old.value()));
             }
         }
     }
@@ -223,7 +222,7 @@ record TaskState(Map<String,Slot> fields, Set<String> pending, boolean booking,
         boolean offTopic=intent==TurnIntent.SWITCH || (booking && !aboutChange && TOPIC.matcher(text).find());
         boolean paused=active && !reset && !namesBooking && edit.withdrawn().isBlank() && (offTopic ||
                 suspended && !BACK.matcher(text).find() && intent!=TurnIntent.RESUME);
-        var values=new LinkedHashMap<String,Slot>();
+        var values=new LinkedHashMap<String,TaskSlot>();
         var unclear=new LinkedHashSet<String>();
         if (!reset && active) {
             values.putAll(fields);
@@ -268,20 +267,20 @@ record TaskState(Map<String,Slot> fields, Set<String> pending, boolean booking,
             if (!waitingPeriod.isEmpty() && changed!=null && changed.version()==version) {
                 // 只在刚刚询问过具体钟点时拼回已明确的时段。新说的完整时刻优先。
                 if (BARE_TIME.matcher(changed.value()).matches())
-                    values.put("time",new Slot(waitingPeriod+changed.value(),version,""));
+                    values.put("time",new TaskSlot(waitingPeriod+changed.value(),version,""));
                 waitingPeriod="";
             } else if (!reset && (intent==TurnIntent.CORRECTION || focus && MOVE_CLOCK.matcher(selected.text()).find())
                     && old!=null && changed!=null
                     && changed.version()==version && BARE_TIME.matcher(changed.value()).matches()) {
                 var period=PERIOD.matcher(old.value());
-                if (period.find()) values.put("time",new Slot(period.group()+changed.value(),version,old.value()));
+                if (period.find()) values.put("time",new TaskSlot(period.group()+changed.value(),version,old.value()));
             }
             String afterClocks=focus ? CLOCK.matcher(afterDays).replaceAll("$0 ") : afterDays;
             extract(values,unclear,afterClocks,version,"party",PEOPLE,focus,superseded);
             extract(values,unclear,selected.text(),version,"seat",SEATS,focus,superseded);
             // 先补齐已经明确的时段，再识别同义复述。复述不占用一次撤回机会。
             if (focus && !reset) values.replaceAll((key,next)->{
-                Slot prior=fields.get(key);
+                TaskSlot prior=fields.get(key);
                 return prior!=null && PreferenceValue.same(prior.value(),next.value()) ? prior : next;
             });
         }

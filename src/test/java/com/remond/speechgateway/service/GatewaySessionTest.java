@@ -75,11 +75,11 @@ class GatewaySessionTest {
 
     @Test
     void holdAndBridgeCutOldFramesAndNeverFeedAgentOrAi() {
-        var seen = new ArrayList<Integer>();
+        var seen = new java.util.concurrent.CopyOnWriteArrayList<Integer>();
         var pipeline = new SpeechPipeline(List.of((id, generation, packet) ->
                 seen.add((int) packet.pcm16le()[0])), List.of(), List.of());
         Fixture a = fixture(8000, pipeline);
-        Fixture b = fixture(8000, pipeline);
+        Fixture b = fixture(8000, pipeline, "session-2");
         var old = markedPcm(1, System.nanoTime());
         a.session.hold();
         assertThat(a.session.attach(new RecordingConnection())).isFalse();
@@ -97,16 +97,18 @@ class GatewaySessionTest {
         a.media.pcmListener.accept(old);
         a.media.pcmListener.accept(markedPcm(6, System.nanoTime()));
         assertThat(a.media.offeredFrames).isEmpty();
-        assertThat(seen).containsExactly(6);
+        org.awaitility.Awaitility.await().untilAsserted(() -> assertThat(seen).containsExactly(6));
         assertThat(a.session.generation()).isEqualTo(3);
         assertThat(a.media.inputCuts).isEqualTo(3); // 保持、接通、返回各一次。
         assertThat(b.media.inputCuts).isEqualTo(2);
+        a.session.close();
+        b.session.close();
     }
 
 
     @Test
     void externalCutsDiscardOlderQueuedInputAndInternalPlaybackAdvanceDoesNot() {
-        var received = new ArrayList<Integer>();
+        var received = new java.util.concurrent.CopyOnWriteArrayList<Integer>();
         var backend = mock(SpeechBackend.class, CALLS_REAL_METHODS);
         var output = new AtomicReference<SpeechBackend.Output>();
         var pipeline = new SpeechPipeline(List.of((id, generation, packet) ->
@@ -123,6 +125,7 @@ class GatewaySessionTest {
         long firstCapture = System.nanoTime() - 1;
         assertThatThrownBy(() -> fixture.session.interrupt(3, "invalid")).isInstanceOf(IllegalArgumentException.class);
         fixture.media.pcmListener.accept(markedPcm(10, firstCapture));
+        org.awaitility.Awaitility.await().untilAsserted(() -> assertThat(received).containsExactly(10));
 
         PcmPacket old = markedPcm(11, System.nanoTime() - 1);
         assertThat(fixture.session.interrupt(0, "rest")).isEqualTo(2);
@@ -136,7 +139,7 @@ class GatewaySessionTest {
         assertThat(output.get().interruptIfCurrent(3, "playback handoff")).isEqualTo(4);
         fixture.media.pcmListener.accept(continuous);
 
-        assertThat(received).containsExactly(10, 22, 33);
+        org.awaitility.Awaitility.await().untilAsserted(() -> assertThat(received).containsExactly(10, 22, 33));
         assertThat(fixture.media.inputCuts).isEqualTo(2); // 仅外部打断清上行。
         assertThat(agent.deliveryOrder).containsExactly("control:session_started:1", "audio:1",
                 "control:generation_changed:2", "control:generation_changed:3", "audio:3",
@@ -145,6 +148,7 @@ class GatewaySessionTest {
         verify(backend).interrupt(2);
         verify(backend).interrupt(3);
         verify(backend).interrupt(4);
+        fixture.session.close();
     }
 
     private static PcmPacket markedPcm(int marker, long capturedAt) {
@@ -260,7 +264,13 @@ class GatewaySessionTest {
         fixture.session.acceptAgentAudio(agent, outputFrame(1, 16_000, Arrays.copyOf(audio, 2)));
         fixture.session.acceptAgentAudio(agent, outputFrame(1, 16_000, Arrays.copyOfRange(audio, 2, audio.length)));
         assertThat(fixture.media.offeredFrames).hasSize(1);
-        assertThat(fixture.media.offeredFrames.get(0)).isEqualTo(new byte[320]);
+        Fixture intact = fixture(16_000);
+        RecordingConnection other = new RecordingConnection();
+        intact.session.attach(other);
+        intact.session.acceptAgentAudio(other, outputFrame(1, 16_000, audio));
+        // 两个相反样本不再被简单平均为零。必须与未切块的输入逐样本一致。
+        assertThat(fixture.media.offeredFrames.get(0)).hasSize(320).isNotEqualTo(new byte[320])
+                .isEqualTo(intact.media.offeredFrames.get(0));
     }
 
     @Test
@@ -348,10 +358,11 @@ class GatewaySessionTest {
         assertThat(listenerObservedOpenedProvider).isTrue();
         assertThat(providerAcceptedEarlyFrame).isFalse();
         assertThat(session.snapshot().state()).isEqualTo("active");
+        session.close();
     }
 
     @Test
-    void interruptWaitsForOlderInputDeliveryAndNoOldFrameFollowsGenerationChange() throws Exception {
+    void interruptDoesNotWaitForObserverButKeepsAgentDeliveryOrdered() throws Exception {
         CountDownLatch providerAcceptStarted = new CountDownLatch(1);
         CountDownLatch releaseProviderAccept = new CountDownLatch(1);
         AsrProvider provider = (sessionId, generation, packet) -> {
@@ -387,8 +398,9 @@ class GatewaySessionTest {
         assertThat(providerAcceptStarted.await(2, TimeUnit.SECONDS)).isTrue();
         interrupt.start();
         try {
-            Thread.sleep(100);
-            assertThat(interruptReturned).isFalse();
+            interrupt.join(1_000);
+            assertThat(interruptReturned).isTrue();
+            assertThat(session.generation()).isEqualTo(2);
         } finally {
             releaseProviderAccept.countDown();
         }
@@ -401,6 +413,7 @@ class GatewaySessionTest {
                 "control:session_started:1",
                 "audio:1",
                 "control:generation_changed:2");
+        session.close();
     }
 
     @Test
@@ -523,10 +536,14 @@ class GatewaySessionTest {
     }
 
     private static Fixture fixture(int modelSampleRate, SpeechPipeline pipeline) {
+        return fixture(modelSampleRate, pipeline, "session-1");
+    }
+
+    private static Fixture fixture(int modelSampleRate, SpeechPipeline pipeline, String id) {
         FakeMediaSession media = new FakeMediaSession();
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         GatewaySession session = new GatewaySession(
-                "session-1",
+                id,
                 "call-1",
                 "127.0.0.1:31000",
                 Codec.PCMU,

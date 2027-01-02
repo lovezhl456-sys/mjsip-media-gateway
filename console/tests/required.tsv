@@ -1,0 +1,73 @@
+tests/architecture.test.mjs	声学、主稿、短稿各自回传。选配证据不串在主路上
+tests/architecture.test.mjs	并行视图是默认入口，原有组件和场景深链仍有效
+tests/architecture.test.mjs	所有组件、调用关系、文档、代码和部署入口都可定位
+tests/control.test.mjs	分机模板保留前导零并只跳到登记场景
+tests/control.test.mjs	同一根的转接轨迹区分取消、应答和恢复
+tests/control.test.mjs	回退轨迹能定位失败腿、步骤和名额，不把已离开的一端标成恢复
+tests/control.test.mjs	接通前被拒的来电直接呈现原因，不伪造单通诊断
+tests/control.test.mjs	控制台构造的 12 种动作和接口示例一致，拒收错误命令的回执
+tests/control.test.mjs	提示失败按命令、步骤和代次区分已恢复与结束
+tests/control.test.mjs	网页缓冲使用包数并呈现默认来源，RTP 显示取整跨度
+tests/developer.test.mjs	中文检索对应实际命令，12 条请求和回执逐个对照
+tests/developer.test.mjs	接口索引、请求字段和动作均来自同一份源码清单
+tests/developer.test.mjs	教程与版本视图不混入本机提交和本机目录
+tests/diagnosis.test.mjs	[归档] 同题追问比基线慢 876 毫秒，区分提前 6 毫秒提交和提交后多等 882 毫秒
+tests/diagnosis.test.mjs	[归档] 本机合成通话逐轮核对，空答和下一问前尚未就绪的合成可区分
+tests/diagnosis.test.mjs	取消、录音截断、未证实的交付与明确异常不能混为一类
+tests/diagnosis.test.mjs	同题对比只接受同一个非空匹配键，不允许同一通与自身比
+tests/diagnosis.test.mjs	多条件筛选不得把第二轮的慢答归给第一轮空答
+tests/diagnosis.test.mjs	实收独立计时，附和与承接语不能充当正文
+tests/diagnosis.test.mjs	待写与 MySQL 合并不重复，旧账本不推断对话。短通话完成可观察
+tests/diagnosis.test.mjs	日常电话只认发出，使用真实近端末声而非迟到回调
+tests/diagnosis.test.mjs	标记、搜索和筛选定位到问题轮；导出没有问题、分句或文字属性
+tests/diagnosis.test.mjs	识别独立判轮与检测断开可追踪，不掩盖实际送音
+tests/diagnosis.test.mjs	重叠预生成和缺失事件均能还原实际等待总量，不累计并发时间
+tests/diagnosis.test.mjs	首段准备的描述以提交前后为界，独立展示上游等待与授权
+tests/diagnosis.test.mjs	首答前的催促不会把尚未播出的答复误写成已听到，也不能掩盖新的正式问题
+tests/dial.test.mjs	44100 Hz 跨处理块时钟、抗混叠和清除后不残留
+tests/dial.test.mjs	48000 Hz 跨处理块时钟、抗混叠和清除后不残留
+tests/dial.test.mjs	RTP 包头、负载、静音与双回绕，采样缺口只增加时间戳
+tests/dial.test.mjs	仅允许 9989 与 9988，INVITE 包含 SDP，错误通话标识不启动音频
+tests/dial.test.mjs	取消等待临时响应。应答抢先时 ACK 后 BYE，不打开播放
+tests/dial.test.mjs	拒接也应答 ACK，错误长度和非私有媒体明确失败
+tests/dial.test.mjs	拨测只接受有效接通、结束与播放消息
+tests/dial.test.mjs	播放抗抖动，清代次后迟到音频不能重新出声
+tests/dial.test.mjs	采音失败时区分权限和设备错误，释放音频资源且不重复申请
+tests/dial.test.mjs	静音期间补一帧时钟，语音和播放回执不提前，打断立即清除等待
+tests/evidence.test.mjs	[归档] 全量合成归档导出只保留左轨，逐样本核验右轨没有混入
+tests/evidence.test.mjs	复测入口只对已核对的合成回放开放，杜绝日常、自检和路径串用
+tests/evidence.test.mjs	就绪、忙线、排空、停机、评测冲突、失联分别呈现，过期心跳不得显示接听
+tests/evidence.test.mjs	承接语阈值取自当轮，取消与实际收到分开
+tests/evidence.test.mjs	提示没有放音时按实际结果分开显示，缺证不猜失败原因
+tests/evidence.test.mjs	链路证据只在同一计时中相减，零值和未采集互相区别
+tests/guides.test.mjs	TEN 诊断能区分观察、延后、未返回和主动撤销
+tests/guides.test.mjs	停机时保留归档和状态，不反复请求已关闭的端口，重启后恢复
+tests/guides.test.mjs	无效路由和查询参数只能回到已知内容
+tests/guides.test.mjs	部署路径覆盖所有步骤，脚本能通过 Bash 语法检查，文档存在
+tests/playbooks.test.mjs	切换输入方式保留至少一个通道，撤销、重做恢复字段和选中场景
+tests/playbooks.test.mjs	刷新轨迹不会偷偷推进当前草稿修订号
+tests/playbooks.test.mjs	模拟按键与语音分开，提示和回调保留各自的编号
+tests/playbooks.test.mjs	诊断按剧本提示归组，独立输入不能记为空答或虚构对端实收
+tests/playbooks.test.mjs	重命名同步改入口与所有去向，全图中的返回边不增加节点
+tests/player.test.mjs	实收终点与提问、承接、完整句区分，允许下一轮与当前轮重叠
+tests/player.test.mjs	每路峰值独立，静音不会产生波形
+tests/player.test.mjs	缺失的时间保留为空，不用已发事件猜测实收
+tests/player.test.mjs	读取前拒绝跨站、目录回退及非录音接口
+tests/quality.test.mjs	不为有序网页连接或固定缓冲生成虚假的自适应时钟结论
+tests/quality.test.mjs	在通采样分别显示有效时间及失败原因，空值与零分开
+tests/quality.test.mjs	拆包、时钟、双讲和处理长尾保留单位与未知值
+tests/quality.test.mjs	有在通记录优先展示当前腿，结束后显示快照，区分 PLC、纠错和样本口径
+tests/quality.test.mjs	有序网页连接不提供 UDP 参数，声学设置仍可单独选择
+tests/quality.test.mjs	未接通或历史来电不伪造实测
+tests/quality.test.mjs	过期报告保留最后观测值，发端不再采用旧档位
+tests/replay/portable.test.mjs	小型双轨导出逐样本保留左轨且排除右轨
+tests/replay/portable.test.mjs	小型回放经过实际导入和诊断，保留空答、截断与同题差异
+tests/replay/portable.test.mjs	重复通话、表格与实收不符时拒绝生成归档
+tests/rtc.test.mjs	关闭时隐藏自检，待测和失败不显示成功或泄露不可信文本
+tests/rtc.test.mjs	只认实际选中的候选对和双向实收
+tests/speech-activity.test.mjs	在无轮号的开口和带轮号的结束之间还原真实音频区间
+tools/import-replays.test.mjs	[归档] 核对整批合成实拨、未收到正文、误接附和、改口、截断和匹配边界
+tools/import-replays.test.mjs	任一段语音、开始偏移或编码变化都不应配对
+tools/import-replays.test.mjs	左右轨独立，短静音只在展示区间合并，不能用于重叠判定
+tools/import-replays.test.mjs	晚到的 EOT 回调不能冒充最后一帧语音
+tools/import-replays.test.mjs	网关 499 不计入已结算，每通不能分摊全日费用

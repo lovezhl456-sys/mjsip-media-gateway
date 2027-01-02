@@ -6,7 +6,7 @@ import static org.awaitility.Awaitility.await;
 
 import com.remond.speechgateway.config.GatewayProperties;
 import com.remond.speechgateway.config.SessionSetupProperties;
-import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import com.remond.speechgateway.diagnostics.CallJournal;
 import com.remond.speechgateway.domain.Codec;
 import com.remond.speechgateway.domain.SpeechStatus;
@@ -239,7 +239,9 @@ class SipUdpServerTest {
         }
         assertThat(invitations.get()).isOne();
         assertThat(points(journal)).extracting(p->p.get("kind")).containsExactly(
-                "sip_invite","sip_setup","media_open","sip_answer","sip_ack","sip_end","media_summary","close");
+                "sip_invite","sip_setup","media_open","sip_answer","sip_ack","sip_end","audio_quality","media_summary","close");
+        var audio=points(journal).stream().filter(p->"audio_quality".equals(p.get("kind"))).findFirst().orElseThrow();
+        assertThat(audio.get("data")).isEqualTo(Map.of("outputSamples",160L,"nearFullScale",0L));
         var summary=points(journal).stream().filter(p->"media_summary".equals(p.get("kind"))).findFirst().orElseThrow();
         assertThat(summary.get("data")).isEqualTo(Map.of("rtpReceived",23L,"uplinkFrames",1L,
                 "uplinkRejected",1L,"modelFramesQueued",1L,"modelFramesRejected",0L));
@@ -563,8 +565,11 @@ class SipUdpServerTest {
                 () -> sessionManager.create(manualSession("rest-first", "pending-rest")));
         try (DatagramSocket sip = client()) {
             assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                    () -> sessionManager.create(manualSession("rest-follower", "pending-rest")))
+                    .isInstanceOf(com.remond.speechgateway.service.SessionConflictException.class);
             var follower = CompletableFuture.supplyAsync(
-                    () -> sessionManager.create(manualSession("rest-follower", "pending-rest")));
+                    () -> sessionManager.create(manualSession("rest-first", "pending-rest")));
             send(sip, "INVITE", "pending-rest", "1", "invite", "", SDP_OFFER);
             String refused = receive(sip, 503);
             send(sip, "ACK", "pending-rest", "1", "invite", toTag(refused), "");

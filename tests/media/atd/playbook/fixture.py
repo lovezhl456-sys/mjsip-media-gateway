@@ -79,11 +79,12 @@ class Business(Muted, ProviderFixture):
 
 
 class Console:
-    def __init__(self, base):
-        self.base = base + "/v1/playbooks/"
+    def __init__(self, base, service="playbooks"):
+        self.base = base + "/v1/" + service + "/"
         self.headers = {"X-Voice-Console": "1", "Origin": "http://127.0.0.1:8080",
                         "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}
-        self.headers["X-Voice-Playbook"] = self.workspace()["ticket"]
+        header = "X-Voice-Operation" if service == "operations" else "X-Voice-Playbook"
+        self.headers[header] = self.workspace()["ticket"]
 
     def workspace(self):
         return self.api("workspace")

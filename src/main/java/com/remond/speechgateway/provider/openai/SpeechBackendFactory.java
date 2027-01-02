@@ -1,7 +1,6 @@
 package com.remond.speechgateway.provider.openai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.remond.speechgateway.config.SipRoutingProperties;
 import com.remond.speechgateway.domain.TranslationLanguages;
 import com.remond.speechgateway.playbook.runtime.PlaybookService;
 import com.remond.speechgateway.provider.SpeechBackend;
@@ -14,35 +13,24 @@ import com.remond.speechgateway.provider.streaming.StreamingSpeech;
 import com.remond.speechgateway.provider.streaming.StreamingSpeechSettings;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
-import jakarta.annotation.PreDestroy;
 import java.net.http.HttpClient;
 import java.time.Duration;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
-
-@Component
-public final class SpeechBackendFactory {
+/** 内建模式的单路装配，外部提供方不经过厂商分派。 */
+public final class SpeechBackendFactory implements AutoCloseable {
     private static final Duration BODY_TIMEOUT = Duration.ofSeconds(35);
     private static final Duration REALTIME_SETUP_TIMEOUT = Duration.ofSeconds(10);
     private static final int CASCADE_WORKERS = 8;
     private final SpeechSettings settings;
-    private PlaybookService playbooks;
-
-    @Autowired
-    void playbooks(PlaybookService service) { this.playbooks = service; }
     private final ObjectMapper json;
     private final StreamingSpeech streaming;
     private final MossSpeech moss;
     private final LiveSettings live;
     private final LiveAudioClock liveAudio;
-    private final Map<String, SpeechBackendFactory> routed = new HashMap<>();
     private final AlibabaPcmSpeech liveTts;
     private final LunaOrderAgent liveAgent;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -59,31 +47,7 @@ public final class SpeechBackendFactory {
         this(null, settings, json, null, null, null, null);
     }
 
-    @Autowired
-    public SpeechBackendFactory(SpeechSettings settings, ObjectMapper json,
-            StreamingSpeechSettings streamingSettings, MossSettings mossSettings,
-            MeterRegistry registry, LiveSettings live, SipRoutingProperties routing) {
-        this(routing.routes().isEmpty() ? null : "default",
-                settings, json, streamingSettings, mossSettings, registry, live);
-        try {
-            routing.routes().forEach((number, route) -> {
-                var profile = route.profile() == null ? null : routing.profiles().get(route.profile());
-                var speech = new SpeechSettings(route.mode(), settings.apiBase(), settings.realtimeUrl(),
-                        settings.apiKey(), settings.asrModel(), settings.ttsModel(), settings.realtimeModel(),
-                        settings.voice(), settings.replyUrl(), settings.instructions());
-                var streamingConfig = profile != null && profile.streaming() != null
-                        ? profile.streaming() : streamingSettings;
-                var liveConfig = profile != null && profile.live() != null ? profile.live() : live;
-                routed.put(number, new SpeechBackendFactory(number, speech, json, streamingConfig, mossSettings,
-                        registry, liveConfig));
-            });
-        } catch (RuntimeException failure) {
-            stop();
-            throw failure;
-        }
-    }
-
-    private SpeechBackendFactory(String calledNumber, SpeechSettings settings, ObjectMapper json,
+    public SpeechBackendFactory(String calledNumber, SpeechSettings settings, ObjectMapper json,
             StreamingSpeechSettings streamingSettings, MossSettings mossSettings,
             MeterRegistry registry, LiveSettings live) {
         this.settings = settings;
@@ -142,7 +106,10 @@ public final class SpeechBackendFactory {
             case LOCAL_ECHO -> new SpeechBackend() {
                 @Override public boolean usesTelephonePcm() { return true; }
                 @Override public void accept(long generation, com.remond.speechgateway.media.PcmPacket packet) {
-                    output.play(generation, packet.pcm16le(), packet.sampleRate());
+                    // 单源宽带也应能通过本地回声验证；经窄带处理的包不再带有此副本。
+                    byte[] wide = packet.wide16();
+                    if (wide == null) output.play(generation, packet.pcm16le(), packet.sampleRate());
+                    else output.play(generation, wide, 16000);
                 }
                 @Override public void interrupt(long generation) {}
                 @Override public void close() {}
@@ -158,36 +125,24 @@ public final class SpeechBackendFactory {
         };
     }
 
-    public SpeechBackend openRouted(String calledNumber, String sessionId, int sampleRate,
-            TranslationLanguages languages, SpeechBackend.Output output) {
-        var factory = routed.get(calledNumber);
-        if (factory == null) {
-            throw new IllegalArgumentException("Unconfigured SIP route");
-        }
-        if (playbooks != null && playbooks.manages(calledNumber)) {
-            var options = AtdOptions.local(factory.settings.instructions());
-            if (!options.javaControl()) throw new IllegalStateException("剧本分机只支持 Java 控制");
-            return new AtdSpeechCall(options, factory.http, json, output, playbooks.open(calledNumber, sessionId));
-        }
-        return factory.open(sessionId, sampleRate, languages, output);
+    public SpeechBackend openPlaybook(String calledNumber, String sessionId, SpeechBackend.Output output,
+            PlaybookService playbooks) {
+        var options = AtdOptions.local(settings.instructions());
+        if (!options.javaControl()) throw new IllegalStateException("剧本分机只支持 Java 控制");
+        return new AtdSpeechCall(options, http, json, output, playbooks.open(calledNumber, sessionId));
     }
 
-    @PreDestroy
-    void stop() {
-        routed.values().forEach(SpeechBackendFactory::stop);
-        if (streaming != null) {
-            streaming.close();
-        }
-        if (liveTts != null) {
-            liveTts.close();
-        }
-        if (liveAudio != null) {
-            liveAudio.close();
-        }
-        turns.shutdownNow();
-        if (liveClientWorkers != null) {
-            liveClientWorkers.playback().shutdownNow();
-        }
-        deadlines.shutdownNow();
+    @Override
+    public void close() {
+        var cleanup = new com.remond.speechgateway.support.CleanupAccumulator();
+        if (streaming != null) cleanup.attempt(streaming::close);
+        if (liveTts != null) cleanup.attempt(liveTts::close);
+        if (liveAudio != null) cleanup.attempt(liveAudio::close);
+        cleanup.attempt(turns::shutdownNow);
+        if (liveClientWorkers != null) cleanup.attempt(liveClientWorkers.playback()::shutdownNow);
+        cleanup.attempt(deadlines::shutdownNow);
+        if (liveHttp != http) cleanup.attempt(liveHttp::shutdownNow);
+        cleanup.attempt(http::shutdownNow);
+        cleanup.rethrowIfFailed();
     }
 }

@@ -56,3 +56,104 @@
 .guide-notes p{grid-column:2}
 .guide footer{margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
 @media(max-width:1230px){.guide-notes{grid-template-columns:1fr}}
+
+/* 开发文档与控制台共用导航、主题和键盘焦点。 */
+#bar .header nav{gap:clamp(12px,4vw - 44px,26px)}
+@media(max-width:1490px){
+ #bar .header{gap:18px}
+ #bar .header nav a{gap:5px}
+}
+@media(max-width:1390px){
+ #bar .header{gap:18px}
+ #bar .header nav{gap:15px}
+ #bar .header nav a svg{display:none}
+}
+@media(max-width:1140px){
+ #bar .header{gap:13px}
+ #bar .header nav{gap:12px}
+ #bar .header nav a{font-size:13px}
+ #bar .header .status{margin-right:2px;padding-right:9px}
+}
+.dev-docs .guide-tools{justify-content:space-between}
+.dev-layout,.dev-read{display:grid;gap:var(--gap);align-items:start}
+.dev-layout{grid-template-columns:clamp(211px,18vw,270px) minmax(0,1fr)}
+.dev-index{position:sticky;top:88px;padding:19px 13px 14px;max-height:calc(100vh - 104px);overflow:auto}
+.dev-index h2{font-size:14px;margin:0 10px 13px}
+.dev-index button{display:flex;align-items:center;justify-content:space-between;border-radius:8px;width:100%;padding:11px;margin:2px 0;font-size:14px;color:var(--body)}
+.dev-index button span+span{font:12px var(--mono);color:var(--guide-muted)}
+.dev-index button:hover{background:var(--soft)}
+.dev-index button[aria-pressed=true]{background:var(--tint);color:var(--accent);font-weight:620}
+.dev-index button[aria-pressed=true] span+span{color:inherit}
+.dev-keys{margin:14px 9px 4px;padding-top:16px;border-top:1px solid var(--line);display:flex;gap:8px;font-size:12px;line-height:1.8;color:var(--guide-muted)}
+.dev-keys svg{flex:none;margin-top:2px}
+.dev-keys kbd{padding:1px 5px;border:1px solid var(--line);background:var(--faint);border-radius:4px}
+.dev-results,.dev-read>*{min-width:0}
+.dev-bar,.dev-count{display:flex;align-items:center;gap:12px;padding:19px var(--guide-pad) 0}
+.dev-bar label,.dev-bar select{display:flex;align-items:center;height:39px;border-radius:8px;background:var(--faint);border:1px solid var(--line);padding:0 13px;color:var(--body);font-size:14px}
+.dev-bar label{flex:1;gap:10px;color:var(--muted);cursor:text}
+.dev-bar label:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}
+.dev-bar input{flex:1;height:100%;color:var(--ink);outline:0}
+.dev-bar input::placeholder{color:var(--muted)}
+.dev-bar select{min-width:130px}
+.dev-bar button{min-height:38px}
+.dev-count{padding-block:15px 13px;justify-content:space-between;color:var(--guide-muted);font-size:12px}
+.dev-count [role=status]{font-size:13px;font-weight:600;color:var(--body)}
+.dev-endpoint{border-top:1px solid var(--line);scroll-margin-top:80px}
+.dev-endpoint summary{display:grid;grid-template-columns:60px minmax(0,1fr) auto 16px;align-items:center;gap:16px;padding:15px var(--guide-pad);list-style:none}
+.dev-endpoint summary::-webkit-details-marker{display:none}
+.dev-endpoint:last-child:not([open]) summary{border-radius:0 0 var(--radius) var(--radius)}
+.dev-endpoint summary:hover,.dev-endpoint[open] summary{background:var(--faint)}
+.dev-verb{display:inline-flex;align-items:center;justify-content:center;height:26px;font:650 12px var(--mono);color:var(--accent);background:var(--tint);border-radius:6px}
+.dev-GET{color:var(--teal);background:color-mix(in srgb,var(--teal) 10%,var(--panel))}
+.dev-DELETE{color:var(--rose);background:color-mix(in srgb,var(--rose) 10%,var(--panel))}
+.dev-WS{color:var(--orange);background:color-mix(in srgb,var(--orange) 11%,var(--panel))}
+.dev-endpoint summary code{font:600 14px/1.55 var(--mono);overflow-wrap:anywhere}
+.dev-endpoint summary p{margin-top:3px;font-size:13px;color:var(--guide-muted)}
+.dev-endpoint summary>svg,.dev-type{color:var(--guide-muted);font-size:12px}
+.dev-endpoint[open] summary>svg{transform:rotate(90deg);color:var(--accent)}
+.dev-endpoint section{padding:18px var(--guide-pad) 21px calc(var(--guide-pad) + 76px);border-left:3px solid var(--accent);font-size:14px}
+.dev-endpoint section p,.dev-prose p{color:var(--body);line-height:1.8}
+.dev-fields{display:grid;grid-template-columns:78px minmax(0,1fr);gap:9px 14px;margin-block:19px;font-size:13px;line-height:1.7;color:var(--body)}
+.dev-fields dt{color:var(--guide-muted)}
+.dev-fields code,.dev-prose p code,.dev-model code{font:13px/1.7 var(--mono);overflow-wrap:anywhere}
+.dev-options{display:flex;flex-wrap:wrap;gap:5px}
+.dev-options code{padding:1px 7px;background:var(--soft);border-radius:5px}
+.dev-endpoint .dev-note{padding:10px 14px;background:var(--tint);border-radius:8px;margin-bottom:15px;font-size:13px}
+.dev-model{display:grid;gap:4px;margin-top:10px;color:var(--body);border-top:1px solid var(--line);padding-top:11px}
+.dev-model b{font:600 13px/1.5 var(--mono);color:var(--ink)}
+.dev-endpoint section .btn{margin-top:15px}
+.dev-empty{padding:42px;text-align:center;border-top:1px solid var(--line)}
+.dev-empty p{margin:10px 0 15px;color:var(--guide-muted)}
+.dev-read{grid-template-columns:minmax(0,1.9fr) minmax(303px,1fr)}
+.dev-prose{padding:var(--guide-pad);font-size:14px}
+.dev-prose h2{font-size:19px}
+.dev-prose p{margin:10px 0 15px;max-width:74ch}
+.dev-prose h3{font-size:15px;margin-top:24px}
+.dev-steps{padding:0;list-style:none;counter-reset:stage}
+.dev-steps li{position:relative;counter-increment:stage;padding:4px 0 12px 42px}
+.dev-steps li:not(:last-child):after{content:"";position:absolute;left:13px;top:32px;bottom:4px;width:1px;background:var(--line)}
+.dev-steps li:before{content:counter(stage);position:absolute;left:0;top:0;width:27px;height:27px;line-height:27px;border-radius:50%;text-align:center;color:var(--accent);background:var(--tint);font-weight:650;font-size:13px}
+.dev-steps p{color:var(--guide-muted);font-size:13px;margin:5px 0 6px}
+.dev-releases article{display:grid;grid-template-columns:183px 1fr;gap:14px;padding:23px 0;border-top:1px solid var(--line)}
+.dev-releases article:last-child{padding-bottom:6px}
+.dev-release-id b,.dev-release-id time{display:block;font:600 15px/1.6 var(--mono);color:var(--accent)}
+.dev-release-id time{margin-top:5px;font-size:12px;color:var(--guide-muted);font-weight:400}
+.dev-releases article h3{margin:0;font-size:16px}
+.dev-releases article p{margin:6px 0 11px;font-size:13px;color:var(--guide-muted)}
+.dev-releases .actions{gap:22px}
+
+/* 命令参数随动作切换。窄桌面允许代码换行，保持请求与回执都能读到。 */
+.dev-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px}
+.dev-choices button{display:grid;gap:2px;text-align:left;color:var(--body);border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:transparent;cursor:pointer}
+.dev-choices button[aria-pressed=true],.dev-choices button:hover{background:var(--tint);border-color:var(--accent);color:var(--accent)}
+.dev-choices button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.dev-choices button code{padding:0;font-size:12px;background:none}
+.dev-sample h3,.dev-endpoint section>h3{font-weight:650;font-size:15px;margin:18px 0 6px}
+.dev-sample h3 code{font:13px var(--mono);color:var(--accent)}
+.dev-wire{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:10px;margin:12px 0}
+.dev-wire figure{min-width:0;background:var(--faint);border:1px solid var(--line);border-radius:10px;margin:0}
+.dev-wire figcaption{min-height:45px;display:flex;align-items:center;justify-content:space-between;padding:5px 12px;font-weight:600}
+.dev-endpoint .dev-wire .btn{margin-top:0;font-size:12px}
+.dev-wire pre{border-top:1px solid var(--line);padding:11px 13px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.dev-wire pre code,.dev-errors dd code{font:12px/1.65 var(--mono);color:var(--body);overflow-wrap:anywhere}
+.dev-errors dd code{display:block;color:var(--guide-muted)}

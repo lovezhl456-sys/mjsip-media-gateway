@@ -27,6 +27,36 @@ def wait_until(check, description, timeout=3):
         time.sleep(0.025)
 
 
+def decode(value, codec):
+    if codec == "PCMU":
+        value ^= 255
+        magnitude = ((value & 15) * 8 + 132) << ((value >> 4) & 7)
+        return (magnitude - 132) * (-1 if value & 128 else 1)
+    value ^= 85
+    exponent = (value >> 4) & 7
+    magnitude = (value & 15) * 16
+    magnitude = (magnitude + 264) << (exponent - 1) if exponent else magnitude + 8
+    return magnitude * (1 if value & 128 else -1)
+
+
+def tone_frequency(payload, codec):
+    """按有效过零点的间隔估算标记音，允许滤波器启动延迟、静音帧尾和三个码字的 2 kHz 正弦。"""
+    pcm = [decode(x, codec) for x in payload]
+    threshold = max(40, max(map(abs, pcm), default=0)//6)
+    edges = []
+    positive = None
+    for index, sample in enumerate(pcm):
+        # 低通建立过程的低电平振铃和数码静音均不计为声波周期。
+        if abs(sample) <= threshold:
+            continue
+        if positive is not None and (sample > 0) != positive:
+            edges.append(index)
+        positive = sample > 0
+    if len(edges) < 3:
+        return 25*len(edges) if edges else None
+    return round(4000*(len(edges)-1)/(edges[-1]-edges[0]))
+
+
 class Phone:
     def __init__(self, target, extension, codec="PCMU", dtmf=False, answer_status=200, send_media=True,
                  response_timeout=8, invite_headers=None, on_media_sent=None):
@@ -181,10 +211,9 @@ class Phone:
             if source != self.remote_rtp or len(packet) != 172 or packet[1] & 127 != self.payload_type:
                 continue
             payload = packet[12:]
-            if len(set(payload)) <= 3:
+            estimated = tone_frequency(payload, self.codec)
+            if estimated is None:
                 continue
-            crossings = sum(bool((a ^ b) & 0x80) for a, b in zip(payload, payload[1:]))
-            estimated = crossings * 25
             tones.append(estimated)
             if frames is not None and sum(abs(tone - frequency) <= 100 for tone in tones) >= frames:
                 break

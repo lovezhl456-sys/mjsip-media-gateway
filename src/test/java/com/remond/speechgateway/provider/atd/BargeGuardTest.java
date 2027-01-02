@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 固定上行 PCM、识别覆盖和 ATD 回调，仅切换可逆暂停策略。结果按输入时钟计，不含在途 RTP。 */
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
-class BargeGuardTest implements AtdTurns.Sink {
+class BargeGuardTest implements TurnSink {
     private static final String FLAG="mjsip.atd.bargeGuard";
     private static final ObjectMapper JSON=new ObjectMapper();
     private static final int ORIGIN=100;

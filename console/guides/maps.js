@@ -5,7 +5,7 @@ const call={
  name:'通话全链路',title:'从来电到听见回答',lead:'按箭头读一通电话的主路径。预连接、转写和判轮可以并行。',focus:'control',
  nodes:[
   node('phone','calls','来电接入','SIP · 9989','本机 SIP 终端 / 网页语音测试','电话用 SIP/UDP。网页使用 voice-test.v1，一条 WebSocket 交错发送完整 SIP 和二进制 RTP。','中控核对分机、席位、模型配置和额度。9989 进入普通对话，启用剧本的 9988 固定接通时版本。','席位已占用时第二通返回 486。先查活动通话和评测互斥。','daily/verify'),
-  node('media','wave','媒体收发','MjSIP · G.711','Media Core / WsRtpMediaSession','UDP 由 Media Core 接入。网页由 WsRtpMediaSession 解封 RTP，两者均以 20 ms G.711 向会话送音。','按媒体时钟还原 8 kHz 上行，并保留播放代次与帧发送回执。','网页查麦克风、收发包数和播放队列。电话查 SDP、编解码和 RTP 地址。','daily/host'),
+  node('media','wave','媒体收发','RTP · 20 ms','Media Core / WsRtpMediaSession','UDP 电话按 SDP 选择编码。网页拨测由 WsRtpMediaSession 解封 G.711 RTP。两条路径均以 20 ms 为一帧。','电话按每条腿的时钟交付，分别保留 8 kHz 参考和可用的宽带原音。播放代次与发送回执随帧传递。','网页查麦克风、收发包数和播放队列。电话查 SDP、编解码和 RTP 地址。','daily/host'),
   node('window','filters','上行处理','回声处理 · 切窗','Java / 通内音频窗口','上行采样、已播放音频和语音活动。','声学帧持续进入判轮，独立窗口交给短段与主识别。可选 VAD 标记真实采样位置。','回声不能当成新指令。弱声、尾音和静音边界要结合原始时序检查。','standalone/caller'),
   node('reply','bubble','生成正文','voice-llm · GPT','Java / MeteredModel','通过校验的当前问题、必要上下文和专库配置。受保护的明确答复可在 Java 本地生成。','外部生成需先预占，按流式分句返回内容并核对用量。受管入口只向文字模型提供所需文字。','用量不明保留预占。生成失败不换模型，按通内规则重问或给出独立提示。','daily/db'),
   node('control','stack','话轮控制','Java · 提交与撤销','AtdSpeechCall / AtdTurns','Fish 标签、识别稿、近端语音、当前播放状态和选配证据。','Java 决定继续听、暂停、提交或撤销。9988 的 CallFlow 只接收正式输入和有效的业务回执，按键与语音共用场景。','续说、改口或换轮后撤销旧候选。迟到的判断没有播放权。','standalone/java','core'),

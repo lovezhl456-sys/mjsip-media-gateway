@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.policy;
 
+import com.remond.speechgateway.provider.atd.policy.language.AccessTerms;
 import java.util.regex.Pattern;
 
 import static java.util.regex.Pattern.CASE_INSENSITIVE;
@@ -177,7 +178,7 @@ final class Safety {
         var match=claim.matcher(s);
         while (match.find() && (earlier==null || match.start()<earlier.offset())) {
             if (claim==PERMISSION && match.group().endsWith("放行")
-                    && PermissionIntent.luggageObject(s,match.end())) continue;
+                    && AccessTerms.luggageObject(s,match.end())) continue;
             String prefix=s.substring(Math.max(0,match.start()-36),match.start());
             // 条件句和定语仅描述通知的状态。只豁免“已删除”本身，代办措辞仍按交易断言拦截。
             if (claim==ASSERTION && (match.group().equals("已删除") || match.group().equals("已经删除"))

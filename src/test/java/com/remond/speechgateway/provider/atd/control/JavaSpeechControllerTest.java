@@ -38,7 +38,8 @@ class JavaSpeechControllerTest {
     private final JavaSpeechController controller=new JavaSpeechController(fixture,fixture,p->fixture,queue::add,events::add);
 
     private static final class Fixture implements LanguageModel, VoiceStore, AcousticInference {
-        volatile int calls, synths;
+        volatile int calls, synths, closes;
+        boolean failClose;
         volatile boolean failCheck, failText, empty, failFirst, failConfig;
         volatile StoreException.Reason loadError,reserveError;
         volatile IOException serviceError;
@@ -90,7 +91,21 @@ class JavaSpeechControllerTest {
                 }
             };
         }
-        @Override public void close() {}
+        @Override public void close() {
+            closes++;
+            if (failClose) throw new IllegalStateException("stage-" + closes);
+        }
+    }
+
+    @Test void modelAndAcousticsCloseIndependentlyAndPreserveBothFailures() throws Exception {
+        open();
+        fixture.failClose = true;
+        var error = assertThrows(IllegalStateException.class, controller::close);
+        assertEquals("stage-1", error.getMessage());
+        assertEquals(1, error.getSuppressed().length);
+        assertEquals("stage-2", error.getSuppressed()[0].getMessage());
+        controller.close();
+        assertEquals(2, fixture.closes);
     }
 
     @AfterEach void close() {

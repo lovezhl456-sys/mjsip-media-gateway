@@ -24,12 +24,12 @@ class PeerSocketsTest {
         return new PeerHandoff(root,"probe-"+suffix.repeat(32),"9921",(standby?"s-":"p-")+TICKET);
     }
 
-    private PeerSockets open(PeerHandoff pairing,PeerHandoff.Binding saved) throws Exception {
+    private PeerSockets open(PeerHandoff pairing,PeerBinding saved) throws Exception {
         return PeerSockets.open(null,new AtomicLong(1),pairing,saved,stopped);
     }
 
-    private PeerHandoff.Binding binding(int base) {
-        return new PeerHandoff.Binding(42,1,base+2,base,19562,false,UUID.randomUUID().toString(),
+    private PeerBinding binding(int base) {
+        return new PeerBinding(42,1,base+2,base,19562,false,UUID.randomUUID().toString(),
                 "z9hG4bK"+UUID.randomUUID(),"ok",31,0);
     }
 
@@ -116,8 +116,8 @@ class PeerSocketsTest {
         var pair=setup("f",false);
         pair.reserve();
         var slots=new ArrayList<Path>();
-        for (int i=0;i<PeerSockets.SLOTS;i++)
-            slots.add(Files.createFile(root.resolve("ports-"+(PeerSockets.FIRST+i*4))));
+        for (int i=0;i<PeerBinding.SLOTS;i++)
+            slots.add(Files.createFile(root.resolve("ports-"+(PeerBinding.FIRST+i*4))));
         try {
             assertThrows(BindException.class,()->open(pair,null));
             assertTrue(slots.stream().allMatch(Files::exists));

@@ -6,42 +6,11 @@ import java.util.regex.Pattern;
 
 /** 只有通话事件循环可以推进本轮。ASR 和 ATD 提供独立证据，共用一次定稿、一次交付。 */
 final class AtdTurns {
-    interface Sink {
-        default long inputTime() { return 0; }
-        default long ordinaryVersion(String text) { return -1; }
-        default boolean closingReaction(long onset,String text) { return false; }
-        default boolean quietSince(long lastSpeech) { return false; }
-        default boolean speechStarting() { return false; }
-        default boolean faintSpeechStarting() { return false; }
-        default boolean checkAddress() { return false; }
-        default boolean vadSupportsPause() { return false; }
-        default Addressee.Target target(String text) { return Addressee.Target.UNKNOWN; }
-        default boolean softEnding() { return false; }
-        default long commitVersion(String text) { return ordinaryVersion(text); }
-        default void checkVoiceAfter(long delayMs,Runnable task) { task.run(); }
-        default void cancelVoiceCheck() {}
-        boolean replying();
-        boolean audible();
-        default boolean bodyStarted() { return audible(); }
-        boolean interruptReply(String reason);
-        void listen(long epoch, long fromMs);
-        default void listenWeak(long epoch,long fromMs) { listen(epoch,fromMs); }
-        void recognize(long epoch, long endMs, boolean terminal);
-        void resumeRecognition(long epoch);
-        default void endWindow(long epoch) {}
-        void prepare(long epoch, String text);
-        void discard(long epoch);
-        void commit(long epoch, String text, boolean reuse);
-        default void clarifyMeasurement(long epoch,String text) { commit(epoch,text,false); }
-        void trace(String kind, long value);
-        void waitForUser();
-    }
-
     private static final Pattern RISK = Pattern.compile(
             "(?iu)\\b(?:transfer|pay|cancel|purchase|delete|refund|password|confirm|never mind|don't)\\b|转账|支付|取消|撤销|删除|不要|密码|确认办理");
     private static final Pattern OPEN = Pattern.compile(
             "(?iu)(?:\\b(?:and|but|because|let me|wait|hang on|hold on|um|uh|actually)|还有|我想|等一下|等等|然后|不对|改成|是这样的|[，,、…-])\\s*[.。!?！?]*$");
-    private final Sink sink;
+    private final TurnSink sink;
     record FollowUp(boolean earlyPause, boolean earlyRefresh, boolean confirmedEnd, boolean tailCheck,
                     boolean localDraft, boolean responsivePause) {
         FollowUp(boolean pause,boolean refresh,boolean confirmed,boolean tail,boolean local) {
@@ -92,38 +61,38 @@ final class AtdTurns {
         afterHandoff = true;
     }
 
-    AtdTurns(Sink sink, boolean prefetch) {
+    AtdTurns(TurnSink sink, boolean prefetch) {
         this(sink,prefetch,true,true);
     }
 
-    AtdTurns(Sink sink, boolean prefetch, boolean eot, boolean overlapSignals) {
+    AtdTurns(TurnSink sink, boolean prefetch, boolean eot, boolean overlapSignals) {
         this(sink,prefetch,eot,overlapSignals,false);
     }
 
-    AtdTurns(Sink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast) {
+    AtdTurns(TurnSink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast) {
         this(sink,prefetch,eot,overlapSignals,fast,false);
     }
 
-    AtdTurns(Sink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency) {
+    AtdTurns(TurnSink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency) {
         this(sink,prefetch,eot,overlapSignals,fast,latency,FollowUp.OFF);
     }
 
-    AtdTurns(Sink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency,
+    AtdTurns(TurnSink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency,
              FollowUp followUp) {
         this(sink,prefetch,eot,overlapSignals,fast,latency,followUp,QuestionTiming.OFF);
     }
 
-    AtdTurns(Sink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency,
+    AtdTurns(TurnSink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency,
              FollowUp followUp, QuestionTiming timing) {
         this(sink,prefetch,eot,overlapSignals,fast,latency,followUp,timing,TurnMode.REQUIRED);
     }
 
-    AtdTurns(Sink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency,
+    AtdTurns(TurnSink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency,
              FollowUp followUp, QuestionTiming timing, TurnMode mode) {
         this(sink,prefetch,eot,overlapSignals,fast,latency,followUp,timing,mode,null);
     }
 
-    AtdTurns(Sink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency,
+    AtdTurns(TurnSink sink, boolean prefetch, boolean eot, boolean overlapSignals, boolean fast, boolean latency,
              FollowUp followUp, QuestionTiming timing, TurnMode mode,TenEvidence ten) {
         this.ten=ten;
         asr=mode==TurnMode.REQUIRED ? null : new AsrEndpoint(mode==TurnMode.ASR);
@@ -459,65 +428,87 @@ final class AtdTurns {
         if (terminal >= 0 && end > terminal && (hold.continued(token)
                 || (recoveringEnd && !token.equals("silent") && !token.equals("turn_end")))) resume();
         if (epoch != 0 && terminal < 0) floor.observe(token,end,clock(end),partial);
-        for (JsonNode e : tick.path("events")) {
-            String event = e.path("type").asText();
-            if (event.equals("context_reset")) { sink.trace("context_reset", end); continue; }
+        for (JsonNode event : tick.path("events")) {
+            String type = event.path("type").asText();
+            if ("context_reset".equals(type)) { sink.trace("context_reset", end); continue; }
             if (end <= previousEnd || (epoch != 0 && end <= start)) continue;
-            if (event.equals("turn_start")) {
-                long origin = Math.max(previousEnd, e.path("start_ms").asLong(end-320)-160);
-                if (epoch == 0) listen(origin);
-                if (terminal >= 0) resume();
-                hold.reset();
-                opened = true;
-                sink.trace("turn_start", end);
-                if (floor.active() && sink.replying()) takeFloor(end);
-            }
+            if ("turn_start".equals(type)) startTurn(event, end);
             if (epoch == 0 || !opened) continue;
-            switch (event) {
-                case "eager" -> {
-                    if (eager < 0 && terminal < 0 && lastSpeech <= end+100) {
-                        eager = end;
-                        if (firstAt>=0 && !attempted)
-                            sink.trace(QuestionTiming.ordinary(partial)?"first_unstable":"first_blocked",end);
-                        sink.trace("eager", end);
-                        sink.recognize(epoch,end,false);
-                        considerDraft();
-                    }
-                }
+            switch (type) {
+                case "eager" -> prepareEarly(end);
                 case "resumed" -> resume();
                 case "turn_end" -> {
-                    boolean realEnd=token.equals("turn_end") && !"timeout".equals(e.path("trigger").asText());
-                    boolean pending = hold.begin(end,tick.path("p_eot"),realEnd);
-                    if (lastSpeech > end+120) {
-                        hold.reopen(lastSpeech);
-                        resume();
-                        break;
-                    }
-                    terminal = end;
-                    clearVoiceCheck();
-                    checkOnset=timing.enabled() && realEnd;
-                    if (lastSpeech>=start) sink.trace("last_voice",lastSpeech);
-                    sink.trace("turn_end",end);
-                    if (floor.active() && floor.confirmedProtection()) { ignore(); return; }
-                    if (pending) {
-                        sink.trace("eot_hold",end);
-                        if (!hold.singleTick(end)) sink.trace("eot_low",end);
-                        if (timing.measuredEnd()) {
-                            // 快照必须在请求定稿前取得。不能把定稿本身当作第二份稳定的增量识别。
-                            stableDraft=!latePreparation && !conflictingEnd && !protectedHint && repeats>=2 && covered>=lastSpeech
-                                    && covered<=end && !draft.isBlank() && draft.equals(partial);
-                            stableEnd=realEnd && stableDraft;
-                            if (evidence!=null && stableEnd)
-                                evidence.begin(end,lastSpeech,eager,covered,sink.inputTime(),hold.threeTicks(end),silentNext);
-                        }
-                    }
-                    // 定稿与确认并行。可以准备可撤销的草稿，等待期间不能提交或放音。
-                    requestFinal();
+                    boolean realEnd = "turn_end".equals(token) && !"timeout".equals(event.path("trigger").asText());
+                    if (!endTurn(end, tick.path("p_eot"), realEnd)) return;
                 }
                 default -> { }
             }
         }
         if (epoch == 0) return;
+        recoverHandoff(tick, token, end);
+        if (floor.active() && opened && sink.replying()) takeFloor(end);
+        confirmEnd(token, end);
+        recoverMissingEnd(token, end);
+        // 有近端发声时，连续 silent 只能说明检测器没开轮。不能先于识别自己的保守定稿清掉窗口。
+        if (!opened && end-lastSpeech > 1600 && end-start>1920 && (asr==null || lastSpeech<start)) clear();
+        complete(end);
+    }
+
+    private void startTurn(JsonNode e, long end) {
+        long origin = Math.max(previousEnd, e.path("start_ms").asLong(end-320)-160);
+        if (epoch == 0) listen(origin);
+        if (terminal >= 0) resume();
+        hold.reset();
+        opened = true;
+        sink.trace("turn_start", end);
+        if (floor.active() && sink.replying()) takeFloor(end);
+    }
+
+    private void prepareEarly(long end) {
+        if (eager < 0 && terminal < 0 && lastSpeech <= end+100) {
+            eager = end;
+            if (firstAt>=0 && !attempted)
+                sink.trace(QuestionTiming.ordinary(partial)?"first_unstable":"first_blocked",end);
+            sink.trace("eager", end);
+            sink.recognize(epoch,end,false);
+            considerDraft();
+        }
+    }
+
+    // 发生受保护的重叠语音时，必须终止整个时隙的处理，后续事件不能再次定稿。
+    private boolean endTurn(long end, JsonNode probability, boolean realEnd) {
+        boolean pending = hold.begin(end,probability,realEnd);
+        if (lastSpeech > end+120) {
+            hold.reopen(lastSpeech);
+            resume();
+            return true;
+        }
+        terminal = end;
+        clearVoiceCheck();
+        checkOnset=timing.enabled() && realEnd;
+        if (lastSpeech>=start) sink.trace("last_voice",lastSpeech);
+        sink.trace("turn_end",end);
+        if (floor.active() && floor.confirmedProtection()) { ignore(); return false; }
+        if (pending) snapshotEnd(end, realEnd);
+        // 定稿与确认并行。等待期间不能提交或放音。
+        requestFinal();
+        return true;
+    }
+
+    private void snapshotEnd(long end, boolean realEnd) {
+        sink.trace("eot_hold",end);
+        if (!hold.singleTick(end)) sink.trace("eot_low",end);
+        if (timing.measuredEnd()) {
+            // 快照必须在请求定稿前取得。不能把定稿本身当作第二份稳定的增量识别。
+            stableDraft=!latePreparation && !conflictingEnd && !protectedHint && repeats>=2 && covered>=lastSpeech
+                    && covered<=end && !draft.isBlank() && draft.equals(partial);
+            stableEnd=realEnd && stableDraft;
+            if (evidence!=null && stableEnd)
+                evidence.begin(end,lastSpeech,eager,covered,sink.inputTime(),hold.threeTicks(end),silentNext);
+        }
+    }
+
+    private void recoverHandoff(JsonNode tick, String token, long end) {
         if (eager >= 0 && end == eager+320 && token.equals("silent") && terminal < 0) {
             silentNext = true;
             considerDraft();
@@ -533,7 +524,9 @@ final class AtdTurns {
                 requestFinal();
             }
         }
-        if (floor.active() && opened && sink.replying()) takeFloor(end);
+    }
+
+    private void confirmEnd(String token, long end) {
         // 只在真实判停后缩短额外等待。输入音频比检测快时也必须等下一次真实静音事件。
         if (checkQuestion && questionAt>=0 && terminal>=0 && "silent".equals(token)
                 && (!timing.measuredEnd() || settledFollowUp(end))
@@ -542,6 +535,9 @@ final class AtdTurns {
                 && TurnIntent.of(confirmed,true)==TurnIntent.FOLLOW_UP && !MandarinTurnPolicy.unfinished(confirmed))
             hold.confirm(end);
         if (hold.release(end)) sink.trace("eot_release",end);
+    }
+
+    private void recoverMissingEnd(String token, long end) {
         // 明确叫停或关轮后重新说话，都可能漏掉下一次 turn_start。
         boolean quietAfterRequest = !hold.awaitingRecovery() && fastAt >= 0 && end-fastAt >= 960 && end-lastSpeech >= 960
                 && token.equals("silent");
@@ -552,9 +548,6 @@ final class AtdTurns {
             sink.trace("recovered_end", end);
             requestFinal();
         }
-        // 有近端发声时，连续 silent 只能说明检测器没开轮。不能先于识别自己的保守定稿清掉窗口。
-        if (!opened && end-lastSpeech > 1600 && end-start>1920 && (asr==null || lastSpeech<start)) clear();
-        complete(end);
     }
 
     private boolean canRecoverHandoff(long end, String token) {

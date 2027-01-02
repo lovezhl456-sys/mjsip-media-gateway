@@ -23,10 +23,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-final class StreamingSpeechCall implements SpeechBackend.MeasuredInput {
+final class StreamingSpeechCall implements SpeechBackend.MeasuredInput, ReplyTurn.Owner {
     private static final Logger LOG = LoggerFactory.getLogger(StreamingSpeechCall.class);
-    static final int RATE = 8000;
-    static final int PCM_FRAME = 320;
+    private static final int RATE = StreamingResources.RATE;
+    private static final int PCM_FRAME = StreamingResources.PCM_FRAME;
     private static final int FRAMES_PER_PACKET = 10;
     private static final int MAX_AUDIO_FRAMES = 20;
     private static final long PACKET_MS = 200;
@@ -35,7 +35,8 @@ final class StreamingSpeechCall implements SpeechBackend.MeasuredInput {
     private static final int RECENT_SENTENCE_ENDS = 64;
     // Allow a full Tencent VAD segment (up to 60 seconds) plus time for its result.
     private static final long SENTENCE_END_TIMEOUT_MS = 75_000;
-    private final StreamingSpeech service;
+    private final StreamingResources service;
+    private final java.util.function.Consumer<StreamingSpeechCall> removed;
     private final String sessionId;
     private final Output output;
     private final OrderLookup orderLookup;
@@ -56,7 +57,9 @@ final class StreamingSpeechCall implements SpeechBackend.MeasuredInput {
     private boolean connectedBefore;
     private boolean welcomed;
 
-    StreamingSpeechCall(StreamingSpeech service, String sessionId, Output output) {
+    StreamingSpeechCall(StreamingResources service, String sessionId, Output output,
+                        java.util.function.Consumer<StreamingSpeechCall> removed) {
+        this.removed = removed;
         this.service = service;
         this.sessionId = sessionId;
         this.output = output;
@@ -170,7 +173,7 @@ final class StreamingSpeechCall implements SpeechBackend.MeasuredInput {
         return status;
     }
 
-    boolean dispatch(Runnable action) {
+    @Override public boolean dispatch(Runnable action) {
         try {
             loop.execute(action);
             return true;
@@ -179,7 +182,7 @@ final class StreamingSpeechCall implements SpeechBackend.MeasuredInput {
         }
     }
 
-    ScheduledFuture<?> after(long milliseconds, Runnable task) {
+    @Override public ScheduledFuture<?> after(long milliseconds, Runnable task) {
         return loop.schedule(task, milliseconds, TimeUnit.MILLISECONDS);
     }
 
@@ -372,11 +375,11 @@ final class StreamingSpeechCall implements SpeechBackend.MeasuredInput {
         return true;
     }
 
-    boolean isCurrent(ReplyTurn candidate, long offeredGeneration) {
+    @Override public boolean isCurrent(ReplyTurn candidate, long offeredGeneration) {
         return !closed.get() && turn == candidate && currentGeneration.get() == offeredGeneration;
     }
 
-    void replyFinished(ReplyTurn finished) {
+    @Override public void replyFinished(ReplyTurn finished) {
         if (turn == finished) {
             turn = null;
             if (orderLookup != null) SpeechBackend.trace(output).mark("order.prompt_playout_complete", generation);
@@ -386,7 +389,7 @@ final class StreamingSpeechCall implements SpeechBackend.MeasuredInput {
         }
     }
 
-    void replyFailed(ReplyTurn failed, String reason) {
+    @Override public void replyFailed(ReplyTurn failed, String reason) {
         if (!isCurrent(failed, generation)) {
             return;
         }
@@ -423,7 +426,7 @@ final class StreamingSpeechCall implements SpeechBackend.MeasuredInput {
                         recognition = null;
                     }
                 } finally {
-                    service.callClosed(this);
+                    removed.accept(this);
                     loop.shutdown();
                 }
             });

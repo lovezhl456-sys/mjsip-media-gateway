@@ -2,7 +2,7 @@
 
 [技术文档](README.md) · [语音业务架构](architecture/README.md) · [部署配置](deployment/README.md) · [独立业务中继](direct-relay.md)
 
-Java 可在本机直接接听 SIP 电话和浏览器来电，并在同一会话内处理保持、转接与回切。浏览器直连默认关闭。公网 WSS、NAT 穿透、TURN、运营商中继和跨机高可用超出此本机入口的保证范围。
+Java 可在本机直接接听 SIP 电话和浏览器来电，并在同一会话内处理保持、转接与回切。浏览器直连默认关闭。独立 WebRTC 可使用[登记的 ICE 服务与 TURN 中继](deployment/configuration.md#浏览器-ice)。公网 WSS、运营商中继、实际 NAT 连通性和跨机高可用需另行部署与验收。
 
 ## 两条入口如何共用一通电话的生命周期
 
@@ -19,17 +19,18 @@ flowchart TB
   M --> G[GatewaySession]
   G -->|同一端口池与时钟| R[MediaCoreRuntime]
   R -->|ICE Lite 和 DTLS SRTP| W
-  R -->|G.711 RTP| P
+  R -->|协商的 RTP 音频| P
   G --> A[ATD 或回声]
   G -->|保持期间双向 PCM| T[坐席的 GatewaySession]
 ~~~
 
-浏览器路径为同源的 /direct/sip 或兼容路径 /mjsip-call-test/sip，子协议 sip。每个连接限一个对话，多个连接同用原有会话索引。只接受单音轨、sendrecv、rtcp-mux、指明 PCMU 或 PCMA 的 WebRTC offer 和 SHA-256 证书指纹。浏览器在 ACK 后开始媒体。关闭连接、超时、拒接、取消和挂断都调用原会话清理路径。没有为浏览器再分配一套媒体池。内部的 codecView 只向格式协商器描述编码，网络应答始终使用 WebRTC SDP。
+浏览器路径为同源的 /direct/sip 或兼容路径 /mjsip-call-test/sip，子协议 sip。每个连接限一个对话，多个连接同用原有会话索引。只接受单音轨、sendrecv、rtcp-mux、指明 PCMU、PCMA 或已启用的 Opus 的 WebRTC offer 和 SHA-256 证书指纹。浏览器在 ACK 后开始媒体。关闭连接、超时、拒接、取消和挂断都调用原会话清理路径。没有为浏览器再分配一套媒体池。内部的 codecView 只向格式协商器描述编码，网络应答始终使用 WebRTC SDP。启用[原生扩展](deployment/optional-media.md)后默认优先浏览器提供的 Opus，按本次 PT 和时钟应答。`voice-test.v1` 网页拨测仍使用有序 G.711。
 
 - 用 GET /v1/sessions 和 GET /v1/sessions/{id} 查两种入口。浏览器的 remote_rtp_address 标成 webrtc:127.0.0.1，实际选定的远端端口以浏览器统计为准。POST /v1/sessions/{id}/interrupt 切换播放代次，DELETE /v1/sessions/{id} 挂断。
+- 启用直连后，来自已登记浏览器源的 `POST /direct/ice` 需带 `X-Voice-ICE: 1`。应答为禁止缓存的浏览器连接配置，传给 `RTCPeerConnection` 或 SIP.js 的 `peerConnectionConfiguration`。不接入该配置的客户端继续使用自己的候选策略。
 - GET /direct/status 返回当前浏览器数、已释放数、共用媒体余量和 ATD 席位配置。GET /healthz 的 acceptingNewCalls 用于通用建呼容量。ATD 准入另按路由核算，在同一登记锁下计入建呼中和清理中的所有 ATD 路由，默认一个席位，可显式设置 gateway.direct.atd-capacity。
 - 对等待 AI 回答较长的路由，可显式设置 gateway.routing.routes[9989].idle-keepalive=true。WebRTC 在空闲的每个 20 毫秒节拍送静音，业务音频优先。G.711 静音负载约 64 kbit/s，另有协议头和加密开销。普通 UDP 电话仍沿用原来的两帧起始静音和约 250 毫秒间隔保活。开关未启用时都按需发包。
-- 录音沿用 gateway.recording.directory 和 gateway.recording.session-ids 的精确名单。X-Mjsip-Probe 必须是 probe- 加 32 位小写十六进制字符串。左声道是收到的 PCM，普通 RTP 右声道用实际发送的 G.711 解码，SRTP 右声道在成功发送回执到达后写编码前 PCM，帧表的序号与时间戳记 -1。终端解码、缓冲和播放体验须另取浏览器接收轨验证。
+- 录音沿用 gateway.recording.directory 和 gateway.recording.session-ids 的精确名单。X-Mjsip-Probe 必须是 probe- 加 32 位小写十六进制字符串。左声道是收到的 PCM，普通 G.711 RTP 右声道用实际发送包解码，扩展编码及 SRTP 右声道在成功发送回执到达后写编码前 PCM，帧表的序号与时间戳记 -1。终端解码、缓冲和播放体验须另取浏览器接收轨验证。
 
 ## 启动最小回环环境
 

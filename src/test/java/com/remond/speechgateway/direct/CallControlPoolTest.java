@@ -2,7 +2,7 @@ package com.remond.speechgateway.direct;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
-import com.remond.speechgateway.config.DirectPolicy;
+import com.remond.speechgateway.routing.DirectPolicy;
 import com.remond.speechgateway.domain.SessionSnapshot;
 import com.remond.speechgateway.service.GatewaySession;
 import com.remond.speechgateway.service.SessionManager;
@@ -41,6 +41,7 @@ class CallControlPoolTest {
         var call=mock(GatewaySession.class);
         var view=mock(SessionSnapshot.class);
         when(call.id()).thenReturn(id);
+        when(call.trace()).thenReturn(com.remond.speechgateway.operations.TraceHub.Leg.OFF);
         when(call.isActive()).thenReturn(true);
         when(call.answered()).thenReturn(true);
         when(call.snapshot()).thenReturn(view);

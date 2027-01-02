@@ -13,6 +13,14 @@ import org.restcomm.media.core.spi.memory.Frame;
 class MediaCorePcmSourceTest {
 
     @Test
+    void thePromptWindowIsBoundedByTheActualQueue() {
+        for (int frames : new int[]{1, 2, 5, 10, 500}) {
+            var source = new MediaCorePcmSource(1, frames, new ManualScheduler(), () -> {});
+            assertThat(source.promptWindowFrames()).isEqualTo(Math.min(frames, 6));
+        }
+    }
+
+    @Test
     void schedulesTheFirstFrameAfterEachIdlePeriodAndPacesTheRest() {
         ManualScheduler scheduler = new ManualScheduler();
         MediaCorePcmSource source = new MediaCorePcmSource(1, 4, scheduler, () -> {});

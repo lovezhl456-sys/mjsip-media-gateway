@@ -95,10 +95,14 @@ class CheckGatewayBuild {
                 new Artifact("org/restcomm/media", "media-parent", "8.0.0-32", null),
                 new Artifact("org/restcomm/media", "media-core", core, null),
                 new Artifact(MEDIA + "codec", "media-core-codec-g711", core, MEDIA + "codec/g711/alaw/Decoder"),
+                new Artifact("org/restcomm/media/core", "media-core-scheduler", core,
+                        MEDIA + "scheduler/PriorityQueueScheduler$Run$Lane", "mediaDeadline"),
                 new Artifact("org/restcomm/media/core", "media-core-rtp", core, MEDIA + "rtp/RtpChannel",
-                        "setG711Overflow", "discardQueuedG711", "pollIdleG711", "setPlaybackGeneration", "hasPendingAudio"),
+                        "setAudioEngine", "setG711Overflow", "discardQueuedG711", "pollIdleG711", "setPlaybackGeneration", "hasPendingAudio"),
+                new Artifact("org/restcomm/media/core", "media-core-rtp", core, MEDIA + "rtp/channels/MediaChannel", "connectedTo"),
+                new Artifact("org/restcomm/media/core", "media-core-network", core, MEDIA + "network/deprecated/channel/MultiplexedChannel", "receiveOne"),
                 new Artifact("org/restcomm/media/core", "media-core-spi", core, MEDIA + "spi/memory/Frame",
-                        "getTransmitCallback", "setPlaybackGeneration"),
+                        "getTransmitCallback", "setPlaybackGeneration", "getAudioContext", "setAudioContext"),
                 new Artifact("org/restcomm/media/core", "media-core-network", core, MEDIA + "network/deprecated/UdpManager$PollObserver"),
                 new Artifact("com/remond", "voice-trace-sdk", trace, "com/remond/voice/trace/VoiceTrace"));
         if (args.length > 0 && args[0].equals("--dependencies")) {
@@ -132,9 +136,28 @@ class CheckGatewayBuild {
             for (String name : List.of("AtdSpeechCall", "AtdComponents", "LegacySpeechChannel", "control/JavaSpeechController",
                     "control/DetectorEvents", "inference/LoopbackInference", "store/MysqlVoiceStore"))
                 require(gateway.getEntry(ATD + name + ".class") != null, "网关缺少 " + name);
+            for (String name : List.of("media/engine/G711Framer","media/engine/PlayoutClock","media/dsp/EchoAligner",
+                    "media/webrtc/IcePolicy","operations/RtcProbe","provider/atd/audio/VoiceFusion","sip/SipMediaRefresh"))
+                require(gateway.getEntry(CLASSES + JAVA + name + ".class")!=null,"缺少音频组件 "+name);
             for (String name : List.of("playbook/CallFlow", "playbook/PlaybookCompiler", "web/PlaybookController",
                     "playbook/runtime/LivePlaybook", "playbook/store/PlaybookCatalog"))
                 require(gateway.getEntry(CLASSES + JAVA + name + ".class") != null, "缺少剧本组件 " + name);
+            for (String name : List.of("media/engine/PacketEngine", "media/dsp/NativeCodec", "media/dsp/AcousticProcessor",
+                    "media/signal/StreamingResampler", "config/MediaPolicy"))
+                require(gateway.getEntry(CLASSES + JAVA + name + ".class") != null, "缺少媒体组件 " + name);
+            var natives = gateway.stream().filter(e -> e.getName().startsWith(CLASSES + "native-media/")
+                    && !e.isDirectory()).toList();
+            if (!natives.isEmpty()) {
+                String file = CLASSES + "native-media/" + System.mapLibraryName("mjsip_media");
+                var lib = gateway.getEntry(file);
+                var signature = gateway.getEntry(file + ".sha256");
+                require(natives.size() == 2 && lib != null && signature != null, "媒体扩展平台或清单错误");
+                try (var data = gateway.getInputStream(lib); var sum = gateway.getInputStream(signature)) {
+                    byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(data.readAllBytes());
+                    require(java.util.HexFormat.of().formatHex(digest).equals(
+                            new String(sum.readAllBytes(), StandardCharsets.US_ASCII).strip()), "媒体扩展摘要错误");
+                }
+            }
             for (String sample : List.of("service", "orders"))
                 require(gateway.getEntry(CLASSES + "playbooks/" + sample + ".yaml") != null, "缺少剧本样例 " + sample);
             library(gateway, "snakeyaml", null);

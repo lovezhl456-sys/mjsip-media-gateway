@@ -1,9 +1,10 @@
 package com.remond.speechgateway.sip;
 
 import com.remond.speechgateway.config.GatewayProperties;
-import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import com.remond.speechgateway.diagnostics.CallJournal;
-import com.remond.speechgateway.domain.Codec;
+import com.remond.speechgateway.domain.CodecProfile;
+import com.remond.speechgateway.media.dsp.NativeMedia;
 import com.remond.speechgateway.domain.TranslationLanguages;
 import com.remond.speechgateway.domain.SpeechStatus;
 import com.remond.speechgateway.service.GatewaySession;
@@ -56,7 +57,7 @@ import org.mjsip.sdp.SdpMessage;
 public final class SipUdpServer implements SmartLifecycle {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SipUdpServer.class);
-    private static final String[] METHODS = {"INVITE", "ACK", "CANCEL", "BYE", "OPTIONS"};
+    private static final String[] METHODS = {"INVITE", "ACK", "CANCEL", "BYE", "OPTIONS", "UPDATE"};
     private static final String SDP = "application/sdp";
     private static final int SHUTDOWN_TIMEOUT_SECONDS = 5;
     private static final int SIGNALING_BACKLOG = 128;
@@ -66,7 +67,7 @@ public final class SipUdpServer implements SmartLifecycle {
     private DirectDirectory directory;
 
     private String[] methods() {
-        return directory == null ? METHODS : new String[]{"INVITE", "ACK", "CANCEL", "BYE", "OPTIONS", "REGISTER"};
+        return directory == null ? METHODS : new String[]{"INVITE", "ACK", "CANCEL", "BYE", "OPTIONS", "UPDATE", "REGISTER"};
     }
 
     private final TelephoneSeat telephoneSeat;
@@ -130,6 +131,7 @@ public final class SipUdpServer implements SmartLifecycle {
         List<SignalingShard> shards = new ArrayList<>(sip.signalingShards());
         try {
             var udp = new SharedSipUdpTransport(sip.port(), new IpAddress(sip.bindAddress()));
+            udp.tracing=sessions.tracing();
             try {
                 for (int index = 0; index < sip.signalingShards(); index++) {
                     shards.add(new SignalingShard(index, udp, sip.advertiseAddress()));
@@ -190,15 +192,18 @@ public final class SipUdpServer implements SmartLifecycle {
 
     static SessionCreateCommand mediaOffer(String callId, String sessionId, byte[] body,
             TranslationLanguages languages, String calledNumber, int sampleRate, boolean uplinkDenoise) throws SdpParseException {
-        SdpOffer offer = SdpOffer.parse(body);
-        Codec codec = offer.supports(SdpCodec.PCMU) ? Codec.PCMU : Codec.PCMA;
-        Integer dtmf = offer.telephoneEventPayloadType().isPresent()
-                ? offer.telephoneEventPayloadType().getAsInt() : null;
-        SdpMediaOfferBuilder.RemoteRtp remote =
-                new SdpMediaOfferBuilder.RemoteRtp(offer.connectionAddress(), offer.audioPort());
-        String normalized = SdpMediaOfferBuilder.buildNegotiated(remote, codec, dtmf);
-        return new SessionCreateCommand(sessionId, callId, remote.toString(), codec, sampleRate,
-                normalized, languages, calledNumber, uplinkDenoise);
+        var initial = SdpOffer.media(body, NativeMedia.extended());
+        var selected = initial.select(Boolean.getBoolean("mjsip.media.preferWide"));
+        return mediaOffer(callId, sessionId, initial, selected,
+                new SessionCreateCommand.SpeechRoute(calledNumber, sampleRate, languages, uplinkDenoise));
+    }
+
+    private static SessionCreateCommand mediaOffer(String callId, String sessionId, SdpOffer offer,
+            CodecProfile chosen, SessionCreateCommand.SpeechRoute route) {
+        var remote = new SdpMediaOfferBuilder.RemoteRtp(offer.connectionAddress(), offer.audioPort());
+        String normalized = SdpMediaOfferBuilder.buildNegotiated(remote, chosen, offer.event(chosen),
+                offer.eventRate(chosen), offer.ptimeMs());
+        return SessionCreateCommand.sip(sessionId, callId, remote, chosen.codec(), normalized, route);
     }
 
     int boundPort() {
@@ -258,6 +263,9 @@ public final class SipUdpServer implements SmartLifecycle {
         private long lastRtpNanos;
         private CallJournal journal=CallJournal.disabled();
         private boolean answered;
+        private SipMediaRefresh refresh;
+        private final long holdLimit=TimeUnit.SECONDS.toNanos(Math.clamp(
+                Integer.getInteger("mjsip.media.maxHoldSeconds",300),5,3600));
 
         private IncomingCall(String callId, boolean acceptedCallId, SignalingShard shard, long received) {
             this.callId = callId;
@@ -311,18 +319,27 @@ public final class SipUdpServer implements SmartLifecycle {
                         ? null : TranslationLanguages.fromSipHeader(languageHeader.getValue());
                 int sampleRate = route != null && route.sampleRate() != null
                         ? route.sampleRate() : properties.agent().sampleRate();
+                var selected=sessions.mediaPolicy(calledNumber,"udp");
+                var settings=selected==null?null:selected.effective();
+                var initial = SdpOffer.media(body, (settings == null || settings.extended()) && NativeMedia.extended());
+                var chosen = initial.select(settings == null
+                        ? Boolean.getBoolean("mjsip.media.preferWide") : settings.preferWide());
+                var speech = new SessionCreateCommand.SpeechRoute(calledNumber, sampleRate, languages,
+                        route != null && route.uplinkDenoise());
                 offer = mediaOffer(callId, sessionId.matches("probe-[a-f0-9]{32}") ? sessionId : null,
-                        body, languages, calledNumber, sampleRate, route != null && route.uplinkDenoise());
+                        initial, chosen, speech).withPolicy(selected);
                 if (directory != null && !offer.remoteRtpAddress().startsWith("127.0.0.1:")) {
                     received.refuse(488, null);
                     return;
                 }
+                refresh=new SipMediaRefresh(initial,chosen,request.getRemoteAddress(),request.getRemotePort(),
+                        request.getCSeqHeader().getSequenceNumber(),directory!=null);
             } catch (SdpParseException | IllegalArgumentException error) {
                 received.refuse(488, null);
                 return;
             }
             if (route!=null && ("9989".equals(destination) || route.playbook())
-                    && route.mode()==com.remond.speechgateway.provider.openai.SpeechSettings.Mode.ATD_CASCADE) {
+                    && route.usesAtd()) {
                 var channel=request.getHeader("X-Mjsip-Test-Channel");
                 String supplied=channel==null ? "" : channel.getValue().trim();
                 var admission=telephoneSeat.admit(this,offer.remoteRtpAddress(),supplied);
@@ -331,6 +348,7 @@ public final class SipUdpServer implements SmartLifecycle {
                     return;
                 }
                 try {
+                    if (admission.check()) sessions.tracing().incoming(callId).protect();
                     journal=journals.begin(admission.check(),offer.codec().name(),inviteReceived);
                     journal.event("sip_invite",0,-1,"",Map.of());
                 } catch (RuntimeException unavailable) {
@@ -500,13 +518,53 @@ public final class SipUdpServer implements SmartLifecycle {
         }
 
         @Override public void onDlgReInvite(InviteDialog dialog, SdpMessage sdp, SipMessage request) {
-            dialog.refuse(488, null);
+            negotiate(dialog,request,false);
         }
-        @Override public void onDlgCancel(InviteDialog dialog, SipMessage request) { release("cancel"); }
+
+        private void negotiate(InviteDialog dialog,SipMessage request,boolean update) {
+            try {
+                if(!answered || session==null || mediaWatch==null || !session.isActive() ||
+                        !refresh.acceptRequest(request.getRemoteAddress(),request.getRemotePort(),
+                                request.getCSeqHeader().getSequenceNumber()))
+                    throw new SdpParseException("对话不允许刷新");
+                byte[] body=request.getBody();
+                if(update && (body==null || body.length==0)) {
+                    dialog.acceptUpdate(request,null);
+                    return;
+                }
+                if(body==null || body.length==0 || !request.hasContentTypeHeader()
+                        || !SDP.equalsIgnoreCase(request.getContentTypeHeader().getContentType()))
+                    throw new SdpParseException("需要 SDP");
+                var next=refresh.select(body);
+                if(!session.refreshMedia(next)) throw new SdpParseException("媒体腿不可用");
+                long now=System.nanoTime();
+                refresh.applied(next,now);
+                lastRtpNanos=now;
+                lastRtpCount=session.receivedRtpPackets();
+                String answer=refresh.answer(session.sdpAnswer());
+                if(update) dialog.acceptUpdate(request,new SdpMessage(answer));
+                else dialog.respond(200,null,new NameAddress(new SipURI("speech-gateway",
+                        properties.sip().advertiseAddress(),port)),SDP,answer.getBytes(StandardCharsets.US_ASCII));
+                journal.event("sip_refresh",0,-1,"",Map.of("direction",next.direction().attribute,
+                        "packetMs",next.packetMs(),"update",update));
+            } catch(SdpParseException | IllegalArgumentException bad) {
+                if(session!=null) session.rejectedRefresh();
+                // MjSIP 的 refuseUpdate() 固定发送 504。协商不兼容时应复用本次事务明确拒绝。
+                if (update) dialog.respond(dialog.getSipProvider().messageFactory().createResponse(request, 488, null, null));
+                else dialog.refuse(488,null);
+            } catch(RuntimeException failed) {
+                // 双端状态无法再保证一致时释放整条会话，不留下半连接。
+                LOGGER.warn("SIP 媒体换端失败，正在释放会话",failed);
+                try {dialog.terminate();} finally {release("refresh_failed");}
+            }
+        }
+        @Override public void onDlgCancel(InviteDialog dialog, SipMessage request) {
+            if(!answered) release("cancel");
+        }
         @Override public void onDlgBye(InviteDialog dialog, SipMessage request) { release("bye"); }
         @Override public void onDlgClosed(InviteDialog dialog) { release(); }
         @Override public void onDlgInviteTimeout(InviteDialog dialog) { release("invite_timeout"); }
-        @Override public void onDlgUpdate(InviteDialog dialog, SdpMessage sdp, SipMessage msg) { dialog.refuseUpdate(); }
+        @Override public void onDlgUpdate(InviteDialog dialog, SdpMessage sdp, SipMessage msg) { negotiate(dialog,msg,true); }
         @Override public void onDlgInfo(InviteDialog dialog, String pkg, String contentType, byte[] body, SipMessage msg) {}
         @Override public void onDlgInviteProvisionalResponse(InviteDialog d, int c, String r, String b, SipMessage m) {}
         @Override public void onDlgInviteReliableProvisionalResponse(InviteDialog d, int c, String r, String t, byte[] b, SipMessage m) {}
@@ -547,7 +605,8 @@ public final class SipUdpServer implements SmartLifecycle {
             }
             boolean speechUnavailable = session.speechStatus().state() == SpeechStatus.State.UNAVAILABLE;
             boolean finished = session.hangupRequested();
-            if ((!session.isActive() || finished || speechUnavailable || now - lastRtpNanos >= timeout) && dialog.canSendBye()) {
+            boolean idle=refresh.timedOut(now,lastRtpNanos,timeout,holdLimit);
+            if ((!session.isActive() || finished || speechUnavailable || idle) && dialog.canSendBye()) {
                 try {
                     dialog.bye();
                 } catch (RuntimeException error) {
@@ -555,7 +614,7 @@ public final class SipUdpServer implements SmartLifecycle {
                     dialog.terminate();
                 } finally {
                     release(finished ? "playbook_end" : speechUnavailable ? "speech_unavailable" :
-                            now-lastRtpNanos>=timeout ? "rtp_timeout" : "session_inactive");
+                            idle ? "rtp_timeout" : "session_inactive");
                 }
             }
         }

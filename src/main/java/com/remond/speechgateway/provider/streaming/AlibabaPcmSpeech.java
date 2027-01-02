@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Ordinary Alibaba NLS synthesis in the same telephone PCM format as streaming cascade. */
 public final class AlibabaPcmSpeech implements AutoCloseable {
-    public static final int RATE = StreamingSpeechCall.RATE;
+    public static final int RATE = StreamingResources.RATE;
     private static final int MAX_PCM_BYTES = RATE * 2 * 20;
     private final StreamingSpeechSettings settings;
     private final HttpClient http;

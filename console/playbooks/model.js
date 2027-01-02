@@ -16,6 +16,7 @@ export const events={
  timeout:'超时',busy:'忙线'
 }
 const more={
+ digit_count:'收号位数',cleared:'重新输入',unknown_extension:'分机未登记',control_suspended:'人工控制',control_resumed:'回到剧本',
  answered:'来电接通',collected:'收号完成',retry:'重新提示',prompt:'发起播报',prompt_revoked:'播报中断',
  delivered:'完整送达',requested:'发出业务请求',late_result:'迟到回执已隔离',revoked:'撤销回答资格',
  conditions_changed:'预约条件已更改',confirmation_accepted:'核对通过',confirmation_denied:'尚未完成核对',
@@ -33,7 +34,7 @@ const more={
  local:'本机归档',received:'已投递',pending:'等待投递',failed:'投递失败',queued:'排队',answering:'接听中',
  media_connected:'媒体已接通',simulation:'模拟结果',peer_hangup:'坐席离线',not_dispatched:'未送出'
 }
-export const label=key=>/^key_[0-9]$/.test(key)?'按 '+key.slice(4):events[key]||more[key]||key
+export const label=key=>/^match_[0-9]+$/.test(key)?'分机 '+key.slice(6):/^key_[0-9]$/.test(key)?'按 '+key.slice(4):events[key]||more[key]||key
 export const typeIcon={menu:'flow',collect:'list',lookup:'search',booking:'calendar',submit:'checkCircle',transfer:'head',
  service:'person',say:'bubble',end:'hangup'}
 const actions={order_status_read:'lookup',request_after_sales_seat:'transfer',collect_booking:'booking',submit_booking:'submit',end_call:'end'}
@@ -67,6 +68,17 @@ export function scene(type,initial){
   case 'end':return {action:'end_call',say:'感谢来电，再见。'}
   default:return {say:'接下来为您返回菜单。',after_sent:initial}
  }
+}
+export function directory(id,name){
+ return {id,name,version:1,initial:'extension',scenes:{
+   extension:{say:'请直接输入四位分机号。咨询请按零零六六，服务请按零零八八。按星号返回前台。',field:'extension',
+    pattern:'^[0-9]{4}$',accept:['keypad'],keypad_finish:'full',star:'back',total_timeout_ms:15000,
+    inter_digit_timeout_ms:4000,retries:1,retry_say:'分机无效或输入超时，请重新输入四位分机号。',
+    on:{match_0066:'consult',match_0088:'service_menu',cancelled:'front',exhausted:'front'}},
+   consult:{say:'您已进入咨询菜单。请按一听营业时间，按零返回。',on:{key_1:'hours',key_0:'extension',exhausted:'front'}},
+   service_menu:{say:'您已进入服务菜单。按一返回前台，按零结束。',on:{key_1:'front',key_0:'goodbye',exhausted:'front'}},
+   front:{say:'这里是前台。按一重新输入分机号，按零结束。',on:{key_1:'extension',key_0:'goodbye',exhausted:'goodbye'}},
+   hours:{say:'服务时间为工作日上午九点至下午五点。',after_sent:'front'},goodbye:scene('end','front')}}
 }
 export function fresh(id,name){
  return {id,name,version:1,initial:'menu',scenes:{menu:{say:'您好，按一听服务时间，按零结束通话。',on:{key_1:'hours',key_0:'goodbye'}},

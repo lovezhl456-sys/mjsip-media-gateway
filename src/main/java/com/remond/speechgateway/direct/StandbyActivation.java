@@ -1,6 +1,6 @@
 package com.remond.speechgateway.direct;
 
-import com.remond.speechgateway.config.DirectPolicy;
+import com.remond.speechgateway.routing.DirectPolicy;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;

@@ -13,7 +13,7 @@ final class PeerDownlink {
     private ByteBuffer progress;
 
     void checkpoint(ByteBuffer target, boolean restoring) throws IOException {
-        if (target.capacity() != PeerHandoff.BIDIRECTIONAL_CLOCK) return;
+        if (target.capacity() != PeerBinding.BIDIRECTIONAL_CLOCK) return;
         int value = restoring ? target.getInt(Long.BYTES) : 0;
         if (value < 0 || value > 65536) throw new IOException("Invalid receive clock");
         previous = value - 1;

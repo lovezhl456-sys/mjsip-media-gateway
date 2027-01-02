@@ -1,5 +1,7 @@
 package com.remond.speechgateway.provider.streaming;
 
+import com.remond.speechgateway.digits.DigitCollector;
+
 import java.text.Normalizer;
 import java.util.regex.Pattern;
 
@@ -16,22 +18,15 @@ final class OrderLookup {
     enum Outcome { FOUND, NOT_FOUND, INVALID_LENGTH }
     record Result(Outcome outcome, int digits, String reply) {}
 
-    private final StringBuilder keypad = new StringBuilder(14);
+    private static final DigitCollector.Rule RULE = new DigitCollector.Rule("order",java.util.Set.of(6,13),false,true,true);
+    private final DigitCollector keypad = new DigitCollector(RULE);
 
     Result key(String digit) {
-        if ("*".equals(digit)) {
-            keypad.setLength(0);
-        } else if ("#".equals(digit)) {
-            if (keypad.isEmpty()) {
-                return null;
-            }
-            String value = keypad.toString();
-            keypad.setLength(0);
-            return lookup(value);
-        } else if (digit.length() == 1 && digit.charAt(0) >= '0' && digit.charAt(0) <= '9' && keypad.length() < 14) {
-            keypad.append(digit);
-        }
-        return null;
+        var result=keypad.key(digit);
+        return switch (result.state()) {
+            case COMPLETE, INVALID -> lookup(result.value());
+            default -> null;
+        };
     }
 
     Result spoken(String text) {
@@ -64,7 +59,7 @@ final class OrderLookup {
 
     private Result lookup(String value) {
         int length = value.length();
-        if (length != 6 && length != 13) {
+        if (!RULE.valid(value)) {
             return new Result(Outcome.INVALID_LENGTH, length,
                     "请重新输入后六位或完整十三位订单号。按键后按井号确认，口述请逐位报出。");
         }

@@ -1,5 +1,17 @@
 # Java 语音中控与 Fish ATD
 
+| 你要做的事 | 推荐入口 |
+| --- | --- |
+| 第一次接通，核对上行、下行和打断 | [首次回环与失败定位](guides/quickstart.md) |
+| 新增语音后端或输入观察者 | [外部插件教程](guides/provider.md) · [装配、回调与清理](architecture/java-control.md#从号码到媒体回执) |
+| 用剧本、坐席和信令串起场景 | [剧本演练](playbooks.md) · [呼叫控制](operations.md) · [直连接听](direct-local.md) |
+| 按路径、动作、记录字段查接口 | [接口参考](reference/api.md) · [JSON 索引](reference/api.json) · [协议与兼容性](../CONTRACT.md) |
+| 准备交付或排查失败 | [分层验证](verification/quality.md) · [构建复现](deployment/reproduce.md) · [版本说明](../CHANGELOG.md) · [维护发布记录](releases/README.md) |
+
+[音频格式与处理](architecture/playback.md) · 逐腿时钟、宽带协商、补偿来源、回声和识别增益。[启用扩展](deployment/optional-media.md) · [查看通话质量](operations.md#每条腿的缓冲)
+
+[通话控制与多腿信令](operations.md) · 登记提示、保持、静音、坐席、桥接和分线路缓冲。
+
 [业务剧本](playbooks.md) · 9988 语音和按键查单、预约确认、坐席、模拟与版本切换。
 
 [网页语音测试](deployment/voice-test.md) · 9989 浏览器拨号、私有 SIP/RTP 传输、接听状态与返听时延。

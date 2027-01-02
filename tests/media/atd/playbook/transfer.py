@@ -45,6 +45,7 @@ def transfer(lab):
         assert_hears(seat, 450)
         assert len(lab.case.tts) == count, "人工服务期间 AI 仍在发声"
         seat.hang_up()
+        seat.register(0)
         sent(phone, 800)
         phone.dial_digits("907042#")
         sent(phone, 1400)

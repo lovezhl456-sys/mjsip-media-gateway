@@ -1,5 +1,7 @@
 package com.remond.speechgateway.media;
 
+import com.remond.speechgateway.media.engine.G711;
+
 import com.remond.speechgateway.config.RecordingProperties;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -13,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import com.remond.speechgateway.media.signal.StreamingResampler;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import org.restcomm.media.core.rtp.RtpPacket;
@@ -28,6 +31,8 @@ final class CallRecording implements AutoCloseable {
     private static final byte[] ZEROS = new byte[8192];
 
     private final Path directory;
+    private final boolean wide;
+    private volatile long wideReceived,wideSent;
     private final MediaSessionSpec.RecordingLeg leg;
     private final long origin = System.nanoTime();
     private final Instant started = Instant.now();
@@ -91,7 +96,11 @@ final class CallRecording implements AutoCloseable {
         }
 
         CallRecording start(Consumer<CallRecording> register) {
-            CallRecording recording = new CallRecording(directory,leg);
+            return start(register,8000);
+        }
+
+        CallRecording start(Consumer<CallRecording> register,int pcmRate) {
+            CallRecording recording = new CallRecording(directory,leg,pcmRate);
             register.accept(recording);
             try {
                 recording.start();
@@ -115,7 +124,10 @@ final class CallRecording implements AutoCloseable {
         }
     }
 
-    private CallRecording(Path directory, MediaSessionSpec.RecordingLeg leg) {
+    private CallRecording(Path directory, MediaSessionSpec.RecordingLeg leg,int pcmRate) {
+        // 保留原双实例归档协议和每日不录音规则。只有原本准许录音的宽带探针才有附轨。
+        wide=leg==MediaSessionSpec.RecordingLeg.SINGLE && pcmRate==16000
+                && Boolean.parseBoolean(System.getProperty("mjsip.media.wideRecording","true"));
         this.leg = leg;
         this.directory = directory;
     }
@@ -134,12 +146,19 @@ final class CallRecording implements AutoCloseable {
         return directory.getFileName().toString();
     }
 
-    void received(PcmPacket packet) {
-        offer(new Frame(packet.timestampNs(), false, -1, -1, 0, packet.pcm16le()));
+    boolean wide() {return wide;}
+    void metrics(java.util.Map<String,Long> values) {
+        values.put("recordWide",wide?1L:0L);
+        values.put("recordWideRx",wideReceived);
+        values.put("recordWideTx",wideSent);
     }
 
-    void sentPcm(byte[] pcm) {
-        offer(new Frame(System.nanoTime(), true, -1, -1, -1, pcm));
+    void received(PcmPacket packet) {
+        offer(new Frame(packet.timestampNs(), false, -1, -1, 0, packet.pcm16le(),wide?packet.wide16():null));
+    }
+
+    void sentPcm(byte[] pcm,byte[] widePcm) {
+        offer(new Frame(System.nanoTime(), true, -1, -1, -1, pcm,wide?widePcm:null));
     }
 
     void sent(RtpPacket packet) {
@@ -151,7 +170,7 @@ final class CallRecording implements AutoCloseable {
         }
         byte[] payload = new byte[length];
         packet.getPayload(payload);
-        offer(new Frame(now, true, packet.getSeqNumber(), packet.getTimestamp(), type, payload));
+        offer(new Frame(now, true, packet.getSeqNumber(), packet.getTimestamp(), type, payload,null));
     }
 
     private synchronized void offer(Frame frame) {
@@ -184,10 +203,15 @@ final class CallRecording implements AutoCloseable {
         Path right = directory.resolve("right.pcm");
         Path temporary = directory.resolve("call.wav.part");
         long[] samples = new long[2];
+        Path leftWide=directory.resolve("left16.pcm"), rightWide=directory.resolve("right16.pcm");
+        Path wideTemporary=directory.resolve("call-16k.wav.part");
+        var refs=wide ? new StreamingResampler[]{new StreamingResampler(),new StreamingResampler()}:null;
         boolean complete = false;
         try {
             try (OutputStream uplink = new BufferedOutputStream(Files.newOutputStream(left));
                     OutputStream downlink = new BufferedOutputStream(Files.newOutputStream(right));
+                    OutputStream up16=wide?new BufferedOutputStream(Files.newOutputStream(leftWide)):null;
+                    OutputStream down16=wide?new BufferedOutputStream(Files.newOutputStream(rightWide)):null;
                     BufferedWriter events = Files.newBufferedWriter(directory.resolve("frames.tsv"))) {
                 events.write("direction\toffset_ns\twav_sample\trtp_sequence\trtp_timestamp\n");
                 boolean paired = leg != MediaSessionSpec.RecordingLeg.SINGLE;
@@ -208,12 +232,23 @@ final class CallRecording implements AutoCloseable {
                     long start = Math.max(samples[channel], (offset + NANOSECONDS_PER_SAMPLE / 2)
                             / NANOSECONDS_PER_SAMPLE);
                     byte[] pcm = frame.sent() && frame.payloadType() >= 0 ? G711.decode(frame.data(), frame.payloadType()) : frame.data();
-                    if (start + pcm.length / 2 > MAX_SAMPLES) {
+                    if (start + pcm.length / 2 > MAX_SAMPLES/(wide?2:1)) {
                         throw new IOException("Recording exceeds WAV size limit");
                     }
                     OutputStream track = frame.sent() ? downlink : uplink;
                     pad(track, 2 * (start - samples[channel]));
                     track.write(pcm);
+                    if(wide) {
+                        long skip=start-samples[channel];
+                        var sink=frame.sent()?down16:up16;
+                        pad(sink,4*skip);
+                        if(skip>0 || frame.wide()!=null) refs[channel].reset();
+                        if(frame.wide()!=null) {
+                            if(frame.wide().length!=pcm.length*2) throw new IOException("Invalid wideband frame");
+                            sink.write(frame.wide());
+                            if(frame.sent()) wideSent++; else wideReceived++;
+                        } else sink.write(refs[channel].convert(pcm,8000,16000));
+                    }
                     samples[channel] = start + pcm.length / 2;
                     events.write((frame.sent() ? "sent" : "received") + "\t" + offset + "\t" + start
                             + "\t" + frame.sequence() + "\t" + frame.rtpTimestamp() + "\n");
@@ -224,7 +259,12 @@ final class CallRecording implements AutoCloseable {
                     }
                 }
             }
-            interleave(left, right, temporary, Math.max(samples[0], samples[1]));
+            long duration=Math.max(samples[0],samples[1]);
+            interleave(left,right,temporary,duration,SAMPLE_RATE);
+            if(wide) {
+                interleave(leftWide,rightWide,wideTemporary,duration*2,16000);
+                Files.move(wideTemporary,directory.resolve("call-16k.wav"));
+            }
             Files.move(temporary, directory.resolve("call.wav"));
             complete = dropped == 0;
         } catch (IOException | RuntimeException error) {
@@ -238,9 +278,15 @@ final class CallRecording implements AutoCloseable {
                 Files.deleteIfExists(left);
                 Files.deleteIfExists(right);
                 Files.deleteIfExists(temporary);
+                if(wide) {
+                    Files.deleteIfExists(leftWide);
+                    Files.deleteIfExists(rightWide);
+                    Files.deleteIfExists(wideTemporary);
+                }
                 Files.writeString(directory.resolve("status.json"), """
-                        {"started_utc":"%s","origin_monotonic_ns":%d,"dropped_frames":%d,"complete":%s}
-                        """.formatted(started, origin, dropped, complete));
+                        {"started_utc":"%s","origin_monotonic_ns":%d,"dropped_frames":%d,"complete":%s%s}
+                        """.formatted(started, origin, dropped, complete,wide?
+                                ",\"wide_rx_frames\":"+wideReceived+",\"wide_tx_frames\":"+wideSent:""));
                 statusWritten = true;
             } catch (IOException error) {
                 LOGGER.warn("Unable to finalize recording for {}", directory.getFileName(), error);
@@ -258,7 +304,7 @@ final class CallRecording implements AutoCloseable {
         }
     }
 
-    private static void interleave(Path left, Path right, Path result, long samples) throws IOException {
+    private static void interleave(Path left, Path right, Path result, long samples,int rate) throws IOException {
         int dataBytes = Math.toIntExact(samples * 4);
         try (var uplink = new BufferedInputStream(Files.newInputStream(left));
                 var downlink = new BufferedInputStream(Files.newInputStream(right));
@@ -267,7 +313,7 @@ final class CallRecording implements AutoCloseable {
             header.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + dataBytes)
                     .put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16)
                     .putShort((short) 1).putShort((short) 2)
-                    .putInt(SAMPLE_RATE).putInt(SAMPLE_RATE * 4)
+                    .putInt(rate).putInt(rate * 4)
                     .putShort((short) 4).putShort((short) 16)
                     .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(dataBytes);
             output.write(header.array());
@@ -291,5 +337,5 @@ final class CallRecording implements AutoCloseable {
         }
     }
 
-    private record Frame(long at, boolean sent, int sequence, long rtpTimestamp, int payloadType, byte[] data) {}
+    private record Frame(long at, boolean sent, int sequence, long rtpTimestamp, int payloadType, byte[] data,byte[] wide) {}
 }

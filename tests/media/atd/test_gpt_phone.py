@@ -3,6 +3,8 @@ import audioop
 import collections
 import io
 import json
+import math
+import struct
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +13,7 @@ import unittest
 from unittest.mock import patch
 import wave
 
+from phone import tone_frequency
 from atd.phone_evidence import assess, relative, trace_line
 from atd.phone_samples import manifest, sample
 from atd_gpt_phone import Capture, ProbeLog, allowed_destination, main, policy_metadata
@@ -44,6 +47,26 @@ EARLY = [(500, "commit_final", 1), (750, "release", 1), (821, "first_content", 1
          (1120, "queue_cleared", 1), (1130, "cancel", 1)]
 LATER = [(1350, "draft", 2), (1440, "commit_draft", 2), (1441, "draft_reuse", 2),
          (1620, "release", 2), (1650, "first_content", 2), (1690, "response_complete", 2)]
+
+
+class MarkerToneTest(unittest.TestCase):
+    def test_frequency_is_measured_over_the_audible_part_of_the_packet(self):
+        for codec, encode in (("PCMA", audioop.lin2alaw), ("PCMU", audioop.lin2ulaw)):
+            for hz in (350, 475, 725, 975, 1600, 2000, 2200, 3200):
+                for left, right in ((20, 0), (0, 80), (0, 0)):
+                    pcm = [100*(-1)**k for k in range(left)]
+                    pcm += [int(9000*math.sin(k*math.tau*hz/8000)) for k in range(160-left-right)]
+                    pcm += [0]*right
+                    measured = tone_frequency(encode(struct.pack("<160h", *pcm), 2), codec)
+                    self.assertLessEqual(abs(measured-hz), 60, (codec,hz,left,right,measured))
+
+    def test_two_khz_tone_and_signed_silence_are_distinct(self):
+        for codec, encode in (("PCMA", audioop.lin2alaw), ("PCMU", audioop.lin2ulaw)):
+            signal = encode(b"\0\0\x10\x27\0\0\xf0\xd8" * 40, 2)
+            self.assertEqual(len(set(signal)), 3)
+            self.assertLessEqual(abs(2000 - tone_frequency(signal, codec)), 25)
+            for quiet in (b"\0\0" * 160, b"\xff\xff\x01\0" * 80, b"\x10\x27" * 160):
+                self.assertIsNone(tone_frequency(encode(quiet, 2), codec))
 
 
 class PhoneSampleTest(unittest.TestCase):

@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.control;
 
+import com.remond.speechgateway.support.CleanupAccumulator;
 import com.remond.speechgateway.provider.atd.diagnostic.AtdTrace;
 import com.remond.speechgateway.provider.atd.inference.AcousticInference.Cancellation;
 import java.util.ArrayList;
@@ -166,10 +167,12 @@ final class InferenceScheduler implements AutoCloseable {
     @Override public void close() {
         closed=true;
         Ticket active=running;
-        if (active!=null) active.cancel();
-        shortChecks.forEach(Cancellation::cancel);
+        var cleanup = new CleanupAccumulator();
+        if (active != null) cleanup.attempt(active::cancel);
+        shortChecks.forEach(check -> cleanup.attempt(check::cancel));
         shortChecks.clear();
-        device.shutdownNow();
-        cpu.shutdownNow();
+        cleanup.attempt(device::shutdownNow);
+        cleanup.attempt(cpu::shutdownNow);
+        cleanup.rethrowIfFailed();
     }
 }

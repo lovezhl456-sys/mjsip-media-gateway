@@ -19,7 +19,7 @@ final class StandbyAudio implements AutoCloseable, Runnable {
     private long nextTry;
     private boolean attempted, finished;
 
-    StandbyAudio(String id, PeerHandoff.Binding first, SpeechBackend.Output output, AtomicLong generation) {
+    StandbyAudio(String id, PeerBinding first, SpeechBackend.Output output, AtomicLong generation) {
         this(first.remote(), () -> LocalDownlink.listen(id,first.remote(),first.rtp(),null),output,generation);
     }
 

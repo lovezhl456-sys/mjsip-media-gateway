@@ -88,7 +88,7 @@ final class PeerAudio implements AutoCloseable {
         this(out,generation,null,0);
     }
 
-    PeerAudio(SpeechBackend.Output out, AtomicLong generation, PeerHandoff.Binding saved, int localPort) throws IOException {
+    PeerAudio(SpeechBackend.Output out, AtomicLong generation, PeerBinding saved, int localPort) throws IOException {
         restoring = saved != null;
         ssrc = saved == null ? ThreadLocalRandom.current().nextInt() : saved.ssrc();
         if (saved != null) {

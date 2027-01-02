@@ -38,7 +38,7 @@ class PeerHandoffTest {
         try (var socket = new DatagramSocket(new InetSocketAddress("127.0.0.1",0))) {
             var original = new LoopbackDialog(socket,"9924",15972);
             original.remoteTag = "r1";
-            var state = new PeerHandoff.Binding(1,1,socket.getLocalPort(),49002,49004,true,
+            var state = new PeerBinding(1,1,socket.getLocalPort(),49002,49004,true,
                     original.call,original.branch,"r1",3,0);
             var resumed = new LoopbackDialog(socket,"9924",15972,state);
             assertEquals(original.request("BYE","-bye",""),resumed.request("BYE","-bye",""));
@@ -81,7 +81,7 @@ class PeerHandoffTest {
             business.setSoTimeout(3000);
             var dialog = new LoopbackDialog(sip,"9989",15980);
             dialog.remoteTag="peer";
-            PeerHandoff.Binding saved=null;
+            PeerBinding saved=null;
             int[][] inputs={{65535},{65535,65534,0},{65535,0,1}};
             int[] expected={65536,1,2};
             for (int step=0;step<inputs.length;step++) {
@@ -100,7 +100,7 @@ class PeerHandoffTest {
                     assertNull(heard.poll(100,java.util.concurrent.TimeUnit.MILLISECONDS));
                     var progress=ByteBuffer.wrap(Files.readAllBytes(file));
                     assertEquals(expected[step],progress.getInt(Long.BYTES));
-                    saved=new PeerHandoff.Binding(1,1,sip.getLocalPort(),media.port(),business.getLocalPort(),
+                    saved=new PeerBinding(1,1,sip.getLocalPort(),media.port(),business.getLocalPort(),
                             false,dialog.call,dialog.branch,"peer",media.ssrc(),progress.getLong(0));
                 }
             }

@@ -1,8 +1,18 @@
 # Java 与 Fish ATD 级联接口
 
+[SpeechEvent](../src/main/java/com/remond/speechgateway/provider/atd/control/event/SpeechEvent.java)把外部语音消息解为识别、答复、合成和诊断事件。Java 控制模式的二进制 PCM 和兼容模式的 Base64 均按 PCM16 检查。非当前回答的音频先丢弃，已撤销的错误载荷不会触发新一轮失败。播放完成仍以实际发送回执为准。
+
 [网页拨测协议](deployment/voice-test.md) `voice-test.v1` 用于浏览器与 Java 接入层之间的一通电话，文本为 SIP、受限播放事件或已启用剧本的通话按键，二进制为完整 G.711 RTP。它进入与原 SIP 电话相同的上行 PCM 接口。ATD、语音推理与原 Agent 的各自协议保持独立。
 
 [总体架构](architecture/README.md) · [判轮规则](architecture/turns.md) · [播放控制](architecture/playback.md) · [连接参数](deployment/configuration.md)
+
+## 媒体控制
+
+[通话控制与信令](operations.md)在 Java 内处理。保持、人工接管或登记提示会撤销旧代次。过期播放回执不能确认当前预约。回切后重设判轮与输入窗口，保留已提交的业务事实。Python 推理协议不接受呼控命令。控制通知失败会作废旧代次和提示队列，使用新代次恢复一次，再次失败则请求结束。操作台能查看[恢复结果和发送证据](operations.md#判断控制失败后能否继续)。关闭时文字、推理任务、声学和媒体各自清理，未完成的用量清算继续执行。
+
+电话侧[编码与缓冲](architecture/playback.md)在 Java 内处理。Fish 与本机识别仍使用 16 kHz、每 20 ms 640 字节 PCM16LE。补偿音在判轮侧替换为静音，主识别保持连续。弱声判轮副本和主识别增益互不复用。合成返回的 24 kHz 波形按当前通话代次和实际协商格式发送。过期回执不进入新一轮参考。
+
+[按包长切帧和换端](architecture/transport.md)在网关完成。保持音乐、代次撤销前排队的帧和按键不能开启新话轮。均衡前端先用有发送回执的窄带参考定位回声和双讲，再用增益前的近端证据做融合判定。纯回声不承担起声证据，有可信近端残差时保留对话。原生宽带只沿处理一致的路径传递。识别、判轮和播放仍各自确认结果。
 
 ## Java 剧本分机
 

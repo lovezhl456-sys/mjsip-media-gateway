@@ -1,6 +1,7 @@
 package com.remond.speechgateway.service;
 
 import com.remond.speechgateway.domain.Codec;
+import com.remond.speechgateway.domain.CodecProfile;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -42,14 +43,26 @@ public final class SdpMediaOfferBuilder {
     }
 
     public static String buildNegotiated(RemoteRtp remote, Codec codec, Integer telephonePt) {
-        if (telephonePt != null && (telephonePt < 96 || telephonePt > 127)) {
+        var details=CodecProfile.of(codec,codec.payloadType(),codec==Codec.OPUS?"useinbandfec=1":null);
+        return buildNegotiated(remote,details,telephonePt,8000);
+    }
+
+    public static String buildNegotiated(RemoteRtp remote,CodecProfile format,Integer telephonePt,int eventRate) {
+        return buildNegotiated(remote,format,telephonePt,eventRate,20);
+    }
+
+    public static String buildNegotiated(RemoteRtp remote,CodecProfile format,Integer telephonePt,int eventRate,int packetMs) {
+        if (packetMs!=20 && (format.codec().extension() || packetMs<10 || packetMs>40 || packetMs%10!=0))
+            throw new IllegalArgumentException("不支持的 RTP 包长");
+        if (telephonePt != null && (telephonePt < 96 || telephonePt > 127 || telephonePt==format.pt()
+                || eventRate!=8000 && eventRate!=48000)) {
             throw new IllegalArgumentException("telephone-event payload type 必须在 96..127");
         }
-        String payloads = String.valueOf(codec.payloadType());
+        String payloads = String.valueOf(format.pt());
         String events = "";
         if (telephonePt != null) {
             payloads += " " + telephonePt;
-            events = "a=rtpmap:" + telephonePt + " telephone-event/8000\r\n"
+            events = "a=rtpmap:" + telephonePt + " telephone-event/" + eventRate + "\r\n"
                     + "a=fmtp:" + telephonePt + " 0-15\r\n";
         }
         return "v=0\r\n"
@@ -58,8 +71,9 @@ public final class SdpMediaOfferBuilder {
                 + "c=IN IP4 " + remote.host() + "\r\n"
                 + "t=0 0\r\n"
                 + "m=audio " + remote.port() + " RTP/AVP " + payloads + "\r\n"
-                + "a=rtpmap:" + codec.payloadType() + ' ' + codec.name() + "/8000\r\n"
-                + events + "a=ptime:20\r\n"
+                + format.mapping()+"\r\n"
+                + (format.parameters(false).isEmpty() ? "" : format.parameters(false)+"\r\n")
+                + events + "a=ptime:" + packetMs + "\r\n"
                 + "a=sendrecv\r\n";
     }
 

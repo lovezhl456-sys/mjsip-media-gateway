@@ -122,7 +122,7 @@ public final class AtdEvaluation {
         }
     }
 
-    private static final class Media implements SpeechBackend.Output, AtdSpeechCall.Monitor {
+    private static final class Media implements SpeechBackend.Output, AtdObserver {
         private final Socket socket;
         private final String version;
         private final AtomicLong generation = new AtomicLong(1);

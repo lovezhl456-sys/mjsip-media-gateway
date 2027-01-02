@@ -28,6 +28,23 @@ import static org.mockito.Mockito.*;
 /** 从电话构造入口走真实的判轮、播放队列与回执，仅替换网络和外部推理。 */
 @Timeout(12)
 class AtdDiagnosticsTest {
+    @Test void optionalSinkFailureIsCountedWithoutFailingModelOrSession() {
+        var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        io.micrometer.core.instrument.Metrics.addRegistry(meters);
+        try {
+            var out = mock(SpeechBackend.TracedOutput.class);
+            org.mockito.Mockito.when(out.journal()).thenReturn(CallJournal.inMemory());
+            var trace = com.remond.speechgateway.provider.atd.diagnostic.AtdTrace.attach(out);
+            trace.policy(() -> { throw new IllegalStateException("hidden"); });
+            trace.finish();
+            org.assertj.core.api.Assertions.assertThat(meters.get("speech.gateway.diagnostics.missed")
+                    .tag("stage", "policy").counter().count()).isEqualTo(1);
+        } finally {
+            io.micrometer.core.instrument.Metrics.removeRegistry(meters);
+            meters.close();
+        }
+    }
+
     private static final AtdOptions JAVA=new AtdOptions(19300,19372,true,"",0,true);
     private static final ObjectMapper JSON=new ObjectMapper();
     private static final String QUESTION="周末去郊游带什么？";
@@ -494,7 +511,7 @@ class AtdDiagnosticsTest {
         var output=mock(SpeechBackend.TracedOutput.class);
         try (var sockets=mockConstruction(AtdSocket.class); var components=mockStatic(AtdComponents.class)) {
             components.when(()->AtdComponents.local(any(),any(),any(),any(),any())).thenReturn(mock(VoiceChannel.class));
-            new AtdSpeechCall(JAVA,mock(HttpClient.class),JSON,output,new AtdSpeechCall.Monitor(){}).close();
+            new AtdSpeechCall(JAVA,mock(HttpClient.class),JSON,output,new AtdObserver(){}).close();
             var legacy=new AtdOptions(19300,19372,true,"",0,false);
             new AtdSpeechCall(legacy,mock(HttpClient.class),JSON,output).close();
         }

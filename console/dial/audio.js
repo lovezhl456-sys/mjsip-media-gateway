@@ -12,7 +12,7 @@ class VoiceAudio extends AudioWorkletProcessor {
    super()
    this.mic=new CaptureClock(sampleRate)
    this.output=new PlaybackClock(sampleRate)
-   this.queue=[]
+   this.queue=[];this.startFrames=3
    this.cursor=0;this.generation=1;this.playing=false
    this.count=0;this.gaps=0;this.stale=0;this.tx=0
    this.padding=0;this.refills=0
@@ -27,6 +27,7 @@ class VoiceAudio extends AudioWorkletProcessor {
    }
  }
  event(data){
+   if(data.type==='buffer'){this.startFrames=data.frames;return}
    if(data.type==='start'){this.active=true;return}
    if(data.type==='clear'){
      if(data.generation<=this.generation)return
@@ -49,7 +50,7 @@ class VoiceAudio extends AudioWorkletProcessor {
  nextSample(){
    if(!this.playing){
      // 头一包到第三包约 40 ms。覆盖主机单次调度抖动，清代次后绝不沿用旧帧。
-     if(this.queue.length<3)return 0
+     if(this.queue.length<this.startFrames)return 0
      this.playing=true
    }
    if(this.padding){this.padding--;return 0}
@@ -84,7 +85,7 @@ class VoiceAudio extends AudioWorkletProcessor {
    if(this.cursor===160){
      this.queue.shift();this.cursor=0;this.count++
      if(head.onset||this.count%15===0||this.count===1)this.channel.postMessage({type:'rendered',generation:this.generation,
-       seq:head.seq,ssrc:head.ssrc,onset:head.onset,count:this.count,queueMs:20*this.queue.length})
+       seq:head.seq,ssrc:head.ssrc,onset:head.onset,count:this.count,gaps:this.gaps,refills:this.refills,stale:this.stale,frames:this.startFrames,queueMs:20*this.queue.length})
    }
    return value
  }

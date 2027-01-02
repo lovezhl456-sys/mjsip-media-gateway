@@ -1,6 +1,8 @@
 package com.remond.speechgateway.media;
 
 import java.util.ArrayDeque;
+import com.remond.speechgateway.media.engine.AudioContext;
+import com.remond.speechgateway.media.engine.AudioOrigin;
 import org.restcomm.media.core.component.audio.AudioInput;
 import org.restcomm.media.core.scheduler.PriorityQueueScheduler;
 import org.restcomm.media.core.scheduler.Task;
@@ -45,6 +47,10 @@ final class MediaCorePcmSource {
         this.recordDrop = recordDrop;
     }
 
+    int promptWindowFrames() {
+        return Math.min(6, capacity);
+    }
+
     AudioInput input() {
         return input;
     }
@@ -54,23 +60,28 @@ final class MediaCorePcmSource {
     }
 
     synchronized boolean offer(long frameGeneration, byte[] pcm, Runnable transmitted) {
-        if (!accepts(frameGeneration, pcm)) {
+        return offerAligned(frameGeneration,pcm,null,transmitted,false);
+    }
+
+    synchronized boolean offerAligned(long frameGeneration,byte[] pcm,byte[] wide,Runnable transmitted,boolean model) {
+        if (!accepts(frameGeneration, pcm) || (wide!=null && wide.length!=640)) {
             return false;
+        }
+        if (model) {
+            if (modelFrames.size() == MODEL_QUEUE_FRAMES) return false;
+            enqueue(modelFrames, pcm, wide, new ModelAudioReceipt(transmitted));
+            return true;
         }
         if (frames.size() == capacity) {
             frames.removeFirst().frame().recycle();
             recordDrop.run();
         }
-        enqueue(frames, pcm, transmitted);
+        enqueue(frames, pcm, wide, transmitted);
         return true;
     }
 
     synchronized boolean offerModelAudio(long frameGeneration, byte[] pcm, Runnable transmitted) {
-        if (!accepts(frameGeneration, pcm) || modelFrames.size() == MODEL_QUEUE_FRAMES) {
-            return false;
-        }
-        enqueue(modelFrames, pcm, new ModelAudioReceipt(transmitted));
-        return true;
+        return offerAligned(frameGeneration,pcm,null,transmitted,true);
     }
 
     synchronized boolean hasQueuedModelAudio(long frameGeneration) {
@@ -81,7 +92,7 @@ final class MediaCorePcmSource {
         return playback != null && frameGeneration == generation && pcm != null && pcm.length == FRAME_BYTES;
     }
 
-    private void enqueue(ArrayDeque<QueuedFrame> queue, byte[] pcm, Runnable transmitted) {
+    private void enqueue(ArrayDeque<QueuedFrame> queue, byte[] pcm, byte[] wide, Runnable transmitted) {
         if (FrameTimeline.ACTIVE) {
             long order = nextOrder;
             boolean model = queue == modelFrames;
@@ -95,7 +106,9 @@ final class MediaCorePcmSource {
             // 保留模型收据的类型，不能因开启测量改变待播判断。
             transmitted = model ? new ModelAudioReceipt(trace) : trace;
         }
-        queue.addLast(new QueuedFrame(nextOrder++, pcmFrame(pcm, transmitted)));
+        var frame=pcmFrame(pcm,transmitted);
+        if (wide!=null) frame.setAudioContext(new AudioContext(AudioOrigin.ORIGINAL,wide));
+        queue.addLast(new QueuedFrame(nextOrder++,frame));
         scheduleIfNeeded();
     }
 

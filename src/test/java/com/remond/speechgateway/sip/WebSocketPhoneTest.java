@@ -1,7 +1,7 @@
 package com.remond.speechgateway.sip;
 
 import com.remond.speechgateway.config.GatewayProperties;
-import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import com.remond.speechgateway.domain.TranslationLanguages;
 import com.remond.speechgateway.media.PcmPacket;
 import com.remond.speechgateway.provider.SpeechBackend;

@@ -48,6 +48,7 @@ final class PlaybookCompiler {
         }
         Kind kind;
         Set<String> accept = Set.of();
+        com.remond.speechgateway.digits.DigitCollector.Rule rule=null;
         int digits = 0, gap = 0, total = 0, retries = 0;
         String retry = "";
         if (!action.isEmpty()) {
@@ -85,9 +86,9 @@ final class PlaybookCompiler {
             case SAY -> f.only("say", "after_sent");
             case COLLECT, MENU, BOOKING -> {
                 if (kind == Kind.COLLECT) {
-                    f.only("say", "field", "accept", "pattern", "keypad_finish", "total_timeout_ms",
+                    f.only("say", "field", "accept", "pattern", "keypad_finish", "star", "also_digits", "total_timeout_ms",
                             "inter_digit_timeout_ms", "retries", "retry_say", "on");
-                    if (!"order_suffix".equals(f.optional("field"))) throw f.error("仅支持收集 order_suffix");
+                    String field=f.identifier("field");
                     var pattern = DIGITS.matcher(String.valueOf(f.data.get("pattern")));
                     if (!pattern.matches()) throw f.error("仅支持 1 至 18 位数字，例如 ^[0-9]{6}$");
                     digits = Integer.parseInt(pattern.group(1));
@@ -95,11 +96,31 @@ final class PlaybookCompiler {
                             !CHANNELS.containsAll(list) || new HashSet<>(list).size() != list.size())
                         throw f.error("accept 应选 spoken_digits 或 keypad，不能重复");
                     accept = Set.copyOf(list.stream().map(Object::toString).toList());
-                    if (accept.contains("keypad") && !"#".equals(f.optional("keypad_finish")))
-                        throw f.error("按键收号须用 # 结束");
-                    if (!accept.contains("keypad") && (f.has("keypad_finish") || f.has("inter_digit_timeout_ms")))
+                    String finish=f.optional("keypad_finish");
+                    if (accept.contains("keypad") && !Set.of("#","full").contains(finish))
+                        throw f.error("请选择井号结束或满位完成");
+                    if (!accept.contains("keypad") && (f.has("keypad_finish") || f.has("inter_digit_timeout_ms") || f.has("star")))
                         throw f.error("仅口述收号不接受按键参数");
-                    f.branches(on, Set.of("valid", "exhausted", "cancelled"), "intent_human");
+                    if (!Set.of("","clear","back").contains(f.optional("star"))) throw f.error("星号须选择返回或清空");
+                    Set<Integer> lengths=new HashSet<>();
+                    lengths.add(digits);
+                    if (f.has("also_digits")) {
+                        for (var length:f.optional("also_digits").split(",",-1))
+                            if (!length.matches("[1-9]|1[0-8]") || !lengths.add(Integer.valueOf(length)))
+                                throw f.error("其他位数请输入不重复的 1 至 18，以逗号分隔");
+                    }
+                    rule=new com.remond.speechgateway.digits.DigitCollector.Rule(field,lengths,
+                            finish.equals("full"),"clear".equals(f.optional("star")),false);
+                    if ("extension".equals(field)) {
+                        var entries=on.keySet().stream().filter(k->k.startsWith("match_")).toList();
+                        if (entries.isEmpty() || entries.size()>32) throw f.error("分机目录需要 1 至 32 个按键去向");
+                        var required=new HashSet<>(Set.of("exhausted","cancelled"));
+                        for (String entry:entries) {
+                            if (!rule.valid(entry.substring(6))) throw f.error("分机目录号码与位数规则不一致");
+                            required.add(entry);
+                        }
+                        f.branches(on, required, "intent_human");
+                    } else f.branches(on, Set.of("valid", "exhausted", "cancelled"), "intent_human");
                 } else if (kind == Kind.BOOKING) {
                     f.only("say", "action", "total_timeout_ms", "retries", "retry_say", "on");
                     f.branches(on, Set.of("confirmed", "cancelled", "exhausted"), "intent_human");
@@ -130,7 +151,7 @@ final class PlaybookCompiler {
             if (checked.contains("{") || checked.contains("}")) throw f.error("未知的提示变量");
             if (!checked.matches("(?s).*[\\p{L}\\p{N}].*")) throw f.error("话术至少需要一个可读的字或数字");
         }
-        return new Scene(kind, say, on, next, accept, digits, total, gap, retries, retry);
+        return new Scene(kind, say, on, next, accept, rule, digits, total, gap, retries, retry);
     }
 
     private void validate(String initial) {
@@ -159,7 +180,7 @@ final class PlaybookCompiler {
         if (target.equals("resume_previous") && from.kind() == Kind.SERVICE) return;
         if (!scenes.containsKey(target)) throw error("目标场景不存在 " + path);
         Kind to = scenes.get(target).kind();
-        if (to == Kind.LOOKUP && !(from.kind() == Kind.COLLECT && event.equals("valid")))
+        if (to == Kind.LOOKUP && !(from.kind() == Kind.COLLECT && from.rule().field().equals("order_suffix") && event.equals("valid")))
             throw error("查询必须由有效收号触发 " + path);
         if ((to == Kind.SUBMIT) != (from.kind() == Kind.BOOKING && event.equals("confirmed")))
             throw error("提交必须紧随完整的预约确认 " + path);

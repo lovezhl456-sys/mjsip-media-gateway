@@ -14,7 +14,7 @@ final class OverlapFloor {
     private static final long REACTION_GRACE_MS=120;
     // 与判别受话人的上限相同，只覆盖完整短句和仍在增长的自述。
     private static final long LISTENING_LIMIT_MS=2200;
-    private final AtdTurns.Sink sink;
+    private final TurnSink sink;
     private final OverlapSignals signals;
     private final boolean latency, earlyPause, responsive, bargeGuard;
     private long questionThrough=-1;
@@ -69,23 +69,23 @@ final class OverlapFloor {
         }
     }
 
-    OverlapFloor(AtdTurns.Sink sink, boolean enabled) {
+    OverlapFloor(TurnSink sink, boolean enabled) {
         this(sink,enabled,false);
     }
 
-    OverlapFloor(AtdTurns.Sink sink, boolean enabled, boolean latency) {
+    OverlapFloor(TurnSink sink, boolean enabled, boolean latency) {
         this(sink,enabled,latency,false);
     }
 
-    OverlapFloor(AtdTurns.Sink sink, boolean enabled, boolean latency, boolean earlyPause) {
+    OverlapFloor(TurnSink sink, boolean enabled, boolean latency, boolean earlyPause) {
         this(sink,enabled,latency,earlyPause,false);
     }
 
-    OverlapFloor(AtdTurns.Sink sink, boolean enabled, boolean latency, boolean earlyPause, boolean responsive) {
+    OverlapFloor(TurnSink sink, boolean enabled, boolean latency, boolean earlyPause, boolean responsive) {
         this(sink,enabled,latency,earlyPause,responsive,Boolean.getBoolean("mjsip.atd.bargeGuard"));
     }
 
-    OverlapFloor(AtdTurns.Sink sink, boolean enabled, boolean latency, boolean earlyPause,
+    OverlapFloor(TurnSink sink, boolean enabled, boolean latency, boolean earlyPause,
                  boolean responsive,boolean guard) {
         this.responsive=responsive && latency && enabled;
         this.bargeGuard=this.responsive && guard;

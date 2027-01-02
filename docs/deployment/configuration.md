@@ -1,5 +1,53 @@
 # 端口、参数与生效条件
 
+## 分机后端
+
+`gateway.routing.routes.<号码>.mode` 选择内置模式，`profile` 引用已定义的厂商参数。`backend` 选择注册的提供方，`options` 为其字符串选项，默认空。配置分机必须二选一。缺少提供方、重复名字、占用内置名字、插件与内置配置混用、非 ATD 线路启用剧本均阻止启动。变更只在重启后生效，未配置插件时默认保持内置处理。见[插件实作](../guides/provider.md)。
+
+## 通话控制和媒体缓冲
+
+[受控操作、归档和回退](../operations.md)。SIP 和 WebRTC 接收端按 20 ms 交付，G.711 入站包长可为 10、20、30、40 ms。十帧队列保留两帧乱序空间。启动和保存均检查范围。档位只对新接入的腿生效。
+
+| 参数 | 默认值与生效条件 |
+|---|---|
+| `gateway.operations.directory` | 默认空，关闭操作台和事件归档。受管脚本随 `MJSIP_PLAYBOOK_DIR` 使用其 `operations` 子目录。站点须同步部署同源代理 |
+| `gateway.media.jitter-buffer-ms` / `RTP_JITTER_MS` | 默认 50，受管日常 20，可选整数 0–140。启动跨度至少一包，向上取整到 20 ms |
+| `gateway.routing.routes[号码].buffer-profile` | 默认 `inherit` 继承全局。`local` 20、`lan` 60、`wan` 100，单位毫秒。`custom` 需给出该路由的 `jitter-buffer-ms` |
+| `gateway.routing.routes[号码].jitter-buffer-ms` | 未设。单独设置即自定义，范围与全局相同，固定档位不能同时设数值 |
+| 操作台 `udp` / `webrtc` / `ws` | 按传输独立覆盖。前两项使用毫秒。网页播放默认 3 包，三个预设依次 2、3、4 包，自定义 2–5 包，队列上限 5 包 |
+
+## 实时媒体选项
+
+[扩展构建和回退](optional-media.md) · [协商、时钟和回声参考](../architecture/playback.md)。直接启动 JVM 时，以下参数放在 `-jar` 前。`deploy/java-atd.sh` 在 `experience` 且有随包库时显式启用前三项。缺少随包库或校验失败时禁用扩展编码和原生声学处理。Java 自适应不依赖该库。
+
+| JVM 选项 | 直接启动默认 | 取值、生效条件与失效行为 |
+|---|---|---|
+| `mjsip.media.adaptive` | `false` | `true` 时使用逐腿自适应接收时钟。最小目标取 20 ms 与所选档位的较大值，上限 140 ms。关闭后普通 20 ms G.711 使用原固定队列，已协商变长的 G.711 和扩展编码使用固定目标及其解码补偿 |
+| `mjsip.media.codecs` | `false` | `true` 且原生库已就绪时允许 Opus、G.722、G.729。无可用交集时拒绝建呼。网页拨测仍为 G.711 |
+| `mjsip.media.frontend` | `off` | `monitor` 旁路观察 WebRTC VAD 和 TinySilero。`balanced` 增加 AGC2、自适应回声处理和人声辅助证据。仅 Java 控制语音入口生效，异常保留原音处理路径 |
+| `mjsip.media.agcMaxDb` | `12` | 仅在均衡前端启用，整数分贝限制在 0–12，0 关闭增益并保留检测和回声处理。非数字回到 12，越界值按最近边界取值 |
+| `mjsip.media.wideRecording` | `true` | 仅在已授权的单腿录音协商到 16 kHz 时附写 `call-16k.wav`。关闭只写原 8 kHz 文件。该项不能开启录音 |
+| `mjsip.media.refreshPeers` | 空 | SIP 对话内换端默认只接受初始媒体 IP。可额外登记逗号分隔的精确 IPv4 字面量。独立直连目录始终限原回环地址 |
+| `mjsip.media.maxHoldSeconds` | `300` | SIP 单向或保持时限，取 5–3600 秒。连续单向刷新不延期。恢复双向后沿用原 RTP 超时 |
+| `mjsip.media.preferWide` | `false` | 扩展 SIP 自动顺序为 PCMU、PCMA、Opus、G.722、G.729。设为 `true` 时先选 Opus、G.722，再选 PCMU、PCMA、G.729。只在包长为 20 ms 时考虑扩展编码。其他已支持的包长只在可用的 G.711 中选择。WebRTC 默认优先 Opus，保留 PCMU、PCMA |
+
+操作台按分机、传输独立保存 `settings`，优先于 JVM 默认。`pacing` 支持 `adaptive/fixed`，`codecs` 支持 `auto/wide/g711`，`frontend` 支持 `balanced/monitor/off`。各项均可 `inherit`。WebRTC 的扩展选择为 Opus 优先，网页拨测只允许改播放包数和声学处理。策略快照对已建腿保持不变。停用单独加载的 VAD 或降噪还须移除对应的独立配置。`idleCatchUp` 与原有 G.711 溢出保护只作用于原固定缓冲。
+
+## 浏览器 ICE
+
+[收发和自检生命周期](../architecture/transport.md)。这些是 Spring 启动项及一个进程环境变量，只用于已明确启用的浏览器直连和本机音频质量自检。常规 SIP 和单连接网页试拨不使用这些配置。
+
+| 参数 | 默认 | 生效条件 |
+|---|---|---|
+| `gateway.ice.mode` | `local` | 本机只发回环候选，不启用外部 ICE 服务。`all` 允许直接或中继，`relay` 要求 TURN。未知模式不启动 |
+| `gateway.ice.stun` | 空 | `all` 下一个 STUN 地址，例如 `stun:stun.example.org:3478`。不接受用户名、密码和任意路径 |
+| `gateway.ice.turn` | 空 | 一个 TURN 或 TURNS 地址，例如 `turns:relay.example.org:5349?transport=tcp`。强制中继缺地址时不启动 |
+| `MJSIP_TURN_SECRET` | 未设置 | 仅在启用 TURN 时需要，与中继端共享至少 32 字节的短期凭据签发密钥。通过进程环境注入，禁止写入启动参数、页面或日志 |
+| `gateway.ice.credential-seconds` | `600` | 有效期 60–3600 秒，浏览器每次获取新的临时账户。服务端和签发端须对时 |
+| `gateway.ice.candidate` | `127.0.0.1` | 非本机模式可填已配置同端口 UDP 映射的可用 IPv4 字面量。只改变 WebRTC SDP 中的地址，不修改 HTTP、SIP 或 RTP 绑定，不创建 NAT 规则 |
+
+外部中继须能到达所宣告的媒体地址。配置 TURN 不保证选路或接通。回到 `local` 并重启可停用浏览器外部服务。自检还依赖同源呼控入口、空闲媒体名额、临时目录和 PATH 中的 OpenSSL 或兼容的 LibreSSL。生成 P-256 临时证书时显式指定命名曲线，兼容 macOS 系统工具和浏览器。准备证书失败只拒绝该次自检。
+
 ## 业务剧本
 
 [装配、调用和回退](../playbooks.md)。只用于 Java ATD 分机，各参数在进程启动时读取。编排文件和分机绑定可在本机站点更新，来电期间不重新加载。
@@ -96,7 +144,7 @@
 | `mjsip.atd.dualTurn` | false | Java 体验组合开启。主识别和可选 ATD 共同推进，任一时刻只有一个话轮可以获准提交 |
 | `MJSIP_ATD_TURN_MODE` | 由上项选择 | `asr` 不建检测连接。`dual` 两路并行。`required` 保留原强制判轮。显式值优先，旧控制协议保持强制模式 |
 | `MJSIP_ATD_READY_FILE` | 未设置 | 仅受管 `dual` 读取。每通接起时核对绝对路径普通文件，须是 8 秒内写入的 `ready`。无效时本通走识别路径。独立进程不设置时直接验证可选检测连接 |
-| `mjsip.atd.idleCatchUp` | false | Java 控制的 9989 直连电话，20 毫秒抖动配置、普通 G.711。禁用条件包括转接、双向桥接、坐席接管、录音、降噪、DTLS 和已有上行溢出保护。只有持续落后且连续两秒数字静音，才允许在同一周期顺序接收额外一包已有静音。无积压或线索不完整时保持原节拍。需按[依赖构建](reproduce.md)更新本地 Media Core |
+| `mjsip.atd.idleCatchUp` | false | Java 控制的 9989 直连电话，20 毫秒抖动配置、普通 G.711。禁用条件包括逐腿自适应、转接、双向桥接、坐席接管、录音、降噪、DTLS 和已有上行溢出保护。只有持续落后且连续两秒数字静音，才允许在同一周期顺序接收额外一包已有静音。无积压或线索不完整时保持原节拍。需按[依赖构建](reproduce.md)更新本地 Media Core |
 | `mjsip.atd.tailCheck` | false | Java、低时延、预取和普通追问条件同时满足时可提前补查末音。在 Java 低延迟预取下，对分段口述的尺寸另有短句复听，需启用短句识别和足够停顿，占用上限 180 毫秒。停声后第一帧可以申请本机识别，至少 40 毫秒静音后核对起草资格。默认仍需不同覆盖窗口的相同文字。启用本机提前起草时见上项，最终仍须逐字匹配才能复用。默认播音许可规则保持不变 |
 
 回环接听可单独调节 `RTP_JITTER_MS`。默认 50 毫秒。缩短到 20 毫秒时，需复核丢包、乱序、打断和实收内容。跨主机或存在明显抖动时应重新评估。

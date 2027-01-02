@@ -37,10 +37,13 @@ def wait(condition,limit=12):
 
 
 def run(work,cases):
-    unknown = set(cases) - {'keys','captions','page','seat','peer','portal','load'}
+    unknown = set(cases) - {'keys','captions','page','seat','peer','portal','load','rtc'}
     if unknown:
         raise ValueError(f'未知直连测试 {sorted(unknown)}')
     env={k:os.environ[k] for k in ('HOME','JAVA_HOME','LANG','PATH','TMPDIR','PW','BROWSER_BIN') if k in os.environ}
+    if os.getenv("MJSIP_TEST_MEDIA_ENGINE")=="1":
+        env["MJSIP_TEST_MEDIA_ENGINE"]="1"
+        env["JAVA_TOOL_OPTIONS"]="-Dmjsip.media.codecs=true -Dmjsip.media.adaptive=true -Dmjsip.media.frontend=balanced"
     env.update(NO_PROXY='127.0.0.1,localhost',LAB_WORK=str(work))
     tcp = [18278]
     udp = [15978,*range(47300,47340)]
@@ -55,9 +58,9 @@ def run(work,cases):
                 if kind==socket.SOCK_STREAM:sock.listen(1)
     assert (web/'index.html').is_file() and jar.is_file()
     with ExitStack() as stack:
-        def start(name,command):
+        def start(name,command, *, extra=None):
             log=stack.enter_context((work/(name+'.log')).open('wb'))
-            child=sp.Popen(command,cwd=work,env=env,stdout=log,stderr=log)
+            child=sp.Popen(command,cwd=work,env=env if extra is None else {**env, **extra},stdout=log,stderr=log)
             def stop():
                 if child.poll() is None:
                     child.terminate()
@@ -74,7 +77,7 @@ def run(work,cases):
                    MOSS_REALTIME_URL=f'ws://127.0.0.1:{port}/v1/realtime',
                    MOSS_INTERPRET_URL=f'ws://127.0.0.1:{port}/v1/realtime/interpret',
                    HTTP_PORT='18278',SIP_PORT='15978',RTP_MIN_PORT='47300',RTP_MAX_PORT='47339')
-        for args in (['genpkey','-algorithm','EC','-pkeyopt','ec_paramgen_curve:P-256','-out','key.pem'],
+        for args in (['genpkey','-algorithm','EC','-pkeyopt','ec_paramgen_curve:prime256v1','-pkeyopt','ec_param_enc:named_curve','-out','key.pem'],
                      ['req','-new','-x509','-key','key.pem','-days','1','-sha256','-subj','/CN=127.0.0.1','-out','cert.pem']):
             sp.run(['openssl',*args],cwd=work,env=env,check=True)
         # 仅挂载仓库的公开资源。证书、录音和验收输出不在静态目录。
@@ -100,6 +103,11 @@ def run(work,cases):
              '--gateway.routing.routes[9905].mode=moss-interpret',
              '--gateway.routing.routes[9905].idle-keepalive=true',
              '--spring.web.resources.static-locations=file:./web/']
+        if "rtc" in cases:
+            for assets in ("app","domain","control"):
+                shutil.copytree(gateway/"console"/assets,www/assets,ignore=excluded)
+            cmd.extend(["--gateway.voice-test.enabled=true","--gateway.voice-test.console-port=18278",
+                        "--gateway.operations.directory="+str(work/"operations")])
         if 'seat' in cases:
             cmd.extend(['--gateway.direct.control-enabled=true','--gateway.direct.web-seats=7001,7002',
                         '--gateway.direct.assistance-seat=7001','--gateway.direct.bridge-route=9902',
@@ -137,11 +145,25 @@ root = ".local/cdr"
             cmd.extend(['--gateway.direct.active-call-enabled=true','--gateway.direct.active-call-port=15972',
                         '--gateway.direct.active-routes=9921','--gateway.direct.browser-routes=9901,9904,9905,9921',
                         '--gateway.routing.routes[9921].mode=external','--gateway.routing.routes[9921].sample-rate=8000'])
-        java=start('gateway',cmd)
-        wait(lambda:java.poll()!=None or get(base+'/direct/status')['accepting'])
+        private={}
+        # 中继必须是独立回环测试服务。密钥只传给 Java，不进入浏览器子进程或命令行。
+        if os.getenv("RTC_TEST_TURN_PORT"):
+            port_number=int(os.environ["RTC_TEST_TURN_PORT"])
+            if not set(cases).issubset({"load","rtc"}) or not 1024<=port_number<=65535:
+                raise ValueError("中继测试只能使用 load、rtc 和非特权回环端口")
+            private["MJSIP_TURN_SECRET"]=os.environ["RTC_TEST_TURN_SECRET"]
+            cmd.extend(["--gateway.ice.mode=relay",f"--gateway.ice.turn=turn:127.0.0.1:{port_number}?transport=udp"])
+            env["RTC_RELAY_REQUIRED"]="1"
+        # 让 macOS 的自检与受管程序使用同一套系统工具，避免开发机上的 OpenSSL 掩盖兼容性错误。
+        if 'rtc' in cases and sys.platform=='darwin':
+            cmd[0]=str(Path(shutil.which('java',path=env['PATH'])).resolve())
+            private['PATH']='/usr/bin:/bin:/usr/sbin:/sbin'
+        java=start('gateway',cmd,extra=private)
+        # 冷启动和浏览器握手分开计时，建呼、收包与回收断言保持独立。
+        wait(lambda:java.poll()!=None or get(base+'/direct/status')['accepting'],limit=40)
         if java.poll()!=None:raise RuntimeError('网关启动失败')
         for case in cases:
-            script={'seat':'seat.cjs','load':'load.cjs'}.get(case,'probe.cjs')
+            script={'seat':'seat.cjs','load':'load.cjs','rtc':'rtc.cjs'}.get(case,'probe.cjs')
             timeout=90+int(env['RTC_SECONDS']) if case=='load' else 120
             sp.run(['node',str(Path(__file__).with_name(script)),case],
                    cwd=work,env=env,timeout=timeout,check=True)

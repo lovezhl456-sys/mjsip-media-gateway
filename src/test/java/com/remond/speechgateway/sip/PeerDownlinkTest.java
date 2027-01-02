@@ -13,7 +13,7 @@ class PeerDownlinkTest {
     }
 
     @Test void restoredPromotionUsesLaterOfBothCopiesEvenAtWrap() throws Exception {
-        var mark=ByteBuffer.allocate(PeerHandoff.BIDIRECTIONAL_CLOCK);
+        var mark=ByteBuffer.allocate(PeerBinding.BIDIRECTIONAL_CLOCK);
         var primary=new PeerDownlink();
         var spare=new PeerDownlink();
         primary.checkpoint(mark,false);
@@ -33,7 +33,7 @@ class PeerDownlinkTest {
     }
 
     @Test void malformedInputCannotAdvanceTheClock() throws Exception {
-        var mark=ByteBuffer.allocate(PeerHandoff.BIDIRECTIONAL_CLOCK);
+        var mark=ByteBuffer.allocate(PeerBinding.BIDIRECTIONAL_CLOCK);
         var receiver=new PeerDownlink();
         mark.putInt(8,65537);
         assertThrows(IOException.class,()->receiver.checkpoint(mark,true));

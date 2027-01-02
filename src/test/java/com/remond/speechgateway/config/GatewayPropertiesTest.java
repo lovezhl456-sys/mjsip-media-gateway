@@ -70,6 +70,10 @@ class GatewayPropertiesTest {
 
     @Test
     void rejectsUnsafeMediaTimingDuringConfigurationBinding() {
+        withMediaTiming(140, 30).run(context -> assertThat(context).hasNotFailed());
+        for (int ms : new int[]{141,180,200,220,2000}) {
+            withMediaTiming(ms,30).run(context -> assertBindingFailure(context, "jitter-buffer-ms"));
+        }
         withMediaTiming(-1, 30).run(context -> assertBindingFailure(context, "jitter-buffer-ms"));
         withMediaTiming(50, 0).run(context -> assertBindingFailure(context, "RTP timeout"));
     }

@@ -1,8 +1,7 @@
 package com.remond.speechgateway.sip;
 
-import com.remond.speechgateway.config.DirectPolicy;
-import com.remond.speechgateway.config.SipRoutingProperties;
-import com.remond.speechgateway.provider.openai.SpeechSettings;
+import com.remond.speechgateway.routing.DirectPolicy;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HashMap;
@@ -53,7 +52,7 @@ public final class DirectDirectory {
         var bridge = routing.routes().get(bridgeRoute);
         boolean localOnly = trunk.isEmpty() && trunkPort == -1;
         if ((!localOnly && (!trunk.matches("[0-9]{1,20}") || trunkPort < 1024 || trunkPort > 65535
-                || !routing.routes().containsKey(trunk))) || bridge == null || bridge.mode() != SpeechSettings.Mode.EXTERNAL
+                || !routing.routes().containsKey(trunk))) || bridge == null || !bridge.acceptsAgent()
                 || bridgeRoute.equals(trunk) || policy.route(bridgeRoute) != null || policy.route(trunk) != null) {
             throw new IllegalArgumentException("Invalid direct trunk or bridge route");
         }

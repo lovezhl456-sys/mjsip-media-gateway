@@ -2,12 +2,11 @@ package com.remond.speechgateway.voicetest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.remond.speechgateway.config.GatewayProperties;
-import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import com.remond.speechgateway.diagnostics.CallJournal;
 import com.remond.speechgateway.domain.Codec;
 import com.remond.speechgateway.domain.SpeechStatus;
 import com.remond.speechgateway.media.WsRtpMediaSession;
-import com.remond.speechgateway.provider.openai.SpeechSettings;
 import com.remond.speechgateway.service.GatewaySession;
 import com.remond.speechgateway.service.SessionCreateCommand;
 import com.remond.speechgateway.service.SessionManager;
@@ -47,7 +46,8 @@ final class VoiceTestCall implements VoiceDialog.Host {
         this.socket = socket;
         this.services = services;
         writer = new VoiceWriter(new VoiceWriter.Sink() {
-            @Override public void text(String value) throws IOException { socket.sendMessage(new TextMessage(value)); }
+            @Override public void text(String value) throws IOException { socket.sendMessage(new TextMessage(value));
+                services.sessions().tracing().text("ws","out",value); }
             @Override public void binary(byte[] value) throws IOException { socket.sendMessage(new BinaryMessage(value)); }
         });
     }
@@ -58,6 +58,7 @@ final class VoiceTestCall implements VoiceDialog.Host {
     synchronized void text(String value) throws IOException {
         if (closed) return;
         if (!value.startsWith("{")) {
+            services.sessions().tracing().text("ws","in",value);
             dialog.receive(value);
             return;
         }
@@ -85,6 +86,10 @@ final class VoiceTestCall implements VoiceDialog.Host {
                 long now = System.nanoTime();
                 if (lastReport == 0 || event.path("onset").asBoolean() && now - lastReport >= 250_000_000L) {
                     lastReport = now;
+                    if (session!=null) session.trace().event("media","rendered","",Map.of("generation",generation,
+                            "queueMs",event.path("queueMs").asInt(),"gaps",event.path("gaps").asInt(),
+                            "refills",event.path("refills").asInt(),"stale",event.path("stale").asInt(),
+                            "frames",event.path("frames").asInt(),"rendered",rendered));
                     journal.event("ws_rendered", 0, -1, "", Map.of("generation",generation,
                             "onset",event.path("onset").asBoolean(),
                             "sequence",event.path("seq").asLong(),"queueMs",event.path("queueMs").asInt()));
@@ -108,7 +113,7 @@ final class VoiceTestCall implements VoiceDialog.Host {
     @Override public int prepare(String number, String callId, MediaOffer offer) {
         started = System.nanoTime();
         var route = services.routing().routes().get(number);
-        if (route == null || route.mode() != SpeechSettings.Mode.ATD_CASCADE) return 404;
+        if (route == null || !route.usesAtd()) return 404;
         keypad = "9988".equals(number) && route.playbook();
         if (!"9989".equals(number) && !keypad) return 404;
         int refusal = services.seat().admitBrowser(this, socket.getRemoteAddress());
@@ -122,8 +127,8 @@ final class VoiceTestCall implements VoiceDialog.Host {
         timeout = TimeUnit.SECONDS.toNanos(route.rtpTimeoutSeconds() != null ? route.rtpTimeoutSeconds()
                 : services.config().media().rtpTimeoutSeconds());
         int rate = route.sampleRate() != null ? route.sampleRate() : services.config().agent().sampleRate();
-        var command = new SessionCreateCommand(null, callId, media.localRtpAddress(), codec, rate,
-                offer.description(), null, number, route.uplinkDenoise(), null, false, null, media);
+        var command = SessionCreateCommand.webSocket(callId, media,
+                new SessionCreateCommand.SpeechRoute(number, rate, null, route.uplinkDenoise()));
         try {
             journal.event("sip_setup",0,-1,"",Map.of());
             deadline = started + TimeUnit.MILLISECONDS.toNanos(services.sessions().sipTimeoutMs());

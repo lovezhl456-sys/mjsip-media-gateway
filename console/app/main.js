@@ -11,15 +11,17 @@ import {inspectCall} from '../trace/session.js'
 import {exportCaller} from '../trace/retest.js'
 import {slowLimits} from '../domain/diagnosis.js'
 
-const bar=document.getElementById('bar'),main=document.getElementById('main'),dialog=document.getElementById('dialog')
-const pages=[['history','calls','通话记录'],['analysis','chart','诊断分析'],['compare','compare','同题对比'],['playbooks','flow','业务剧本'],['status','activity','运行状态'],['deployment','book','部署指南'],['architecture','network','系统架构']]
-const isGuide=page=>page==='deployment'||page==='architecture'
-let guide,dial,studio
+const bar=document.getElementById('bar'),main=document.getElementById('main'),modalRoot=document.getElementById('dialog')
+if(!(modalRoot instanceof HTMLDialogElement))throw Error('缺少通用对话框')
+const dialog=modalRoot
+const pages=[['history','calls','通话记录'],['analysis','chart','诊断分析'],['compare','compare','同题对比'],['control','phone','通话控制'],['playbooks','flow','业务剧本'],['status','activity','运行状态'],['deployment','book','部署指南'],['architecture','network','系统架构'],['developer','terminal','开发文档']]
+const isGuide=page=>page==='deployment'||page==='architecture'||page==='developer'
+let guide,dial,studio,desk,controlledLines=0
 function showPlaybookSeat(seat){
- if(screen!=='playbooks')return
+ if(screen!=='playbooks'&&screen!=='control')return
  s.seat=seat
  const pill=bar.querySelector('#seat')
- if(pill)pill.innerHTML=seatStatus({seat})
+ if(pill)pill.innerHTML=seatStatus({seat:screen==='control'&&controlledLines&&seat?.phase==='ready'?{...seat,calls:controlledLines}:seat})
 }
 function dialButton(label=''){
  return `<button class="btn vt-launch" type="button" data-action="dial" aria-label="语音测试" title="语音测试">${icon('phone',16)}<span>${label||'语音测试'}</span></button>
@@ -29,7 +31,7 @@ function updateDial(busy,label){
  const lane=bar.querySelector('.vt-launch span')
  if(lane)lane.textContent=busy?label:'语音测试'
  const hangup=bar.querySelector('.vt-end')
- if(hangup)hangup.hidden=!busy
+ if(hangup instanceof HTMLElement)hangup.hidden=!busy
 }
 async function launchTest(number){
  try{
@@ -65,6 +67,14 @@ function modal(title,html){
  dialog.showModal()
 }
 function help(){
+ if(screen==='developer'){
+   modal('使用开发文档','<p>接口参考来自网关源码。按 / 搜索地址、中文说明、命令或字段，按回车展开第一条，按 Esc 清除搜索。复制链接会保留当前筛选。</p><p>快速上手和插件示例仅供复制到独立工程运行。本页不会拨号或更改日常线路。</p>')
+   return
+ }
+ if(screen==='control'){
+   modal('通话控制与信令','<p>在左侧选择来电。A 是主叫，B1、B2 是每次转接尝试。没有媒体的尝试也保留 SIP 响应。发送回执只能证明本端已发出，网页播放另看设备渲染记录。</p><h3>保持、静音与桥接</h3><p>保持会中断当前语音。暂停仅适用于登记提示。输入静音阻止该腿语音送入识别或对端，按键独立处理。输出静音阻止向该腿播放。录音沿用线路原有设置。两条独立来电解桥后都恢复原流程。</p><h3>媒体缓冲</h3><p>按线路和传输方式选择。保存只影响新通话，选择继承可以恢复原配置。</p>')
+   return
+ }
  if(screen==='playbooks'){
    modal('业务剧本','<p>选场景调整话术和分支，校验后保存草稿。模拟对话只在内存重演，需点“已播完”模拟最后一帧送达，测试打断可直接输入新内容。</p><h3>测试分机</h3><p>发布或回退只影响之后接入的来电。可通过语音测试拨 9988，用 1 查订单，按 907042# 体验已发货结果，用 2 模拟预约。收号时星号返回，零是数字。已发送的请求需另行核对回执。</p>')
    return
@@ -104,6 +114,19 @@ async function render(move=false){
  header()
  if(dialog.open)dialog.close()
  studio?.detach()
+ desk?.();desk=null;controlledLines=0
+ if(screen==='control'){
+   try{
+     const {attach}=await import('../control/desk.js')
+     if(ticket!==current)return
+     getJSON('seat.json').then(showPlaybookSeat).catch(()=>showPlaybookSeat(null))
+     desk=attach(main,{toast,launchTest,onLines(n){controlledLines=n;showPlaybookSeat(s.seat)}},new URLSearchParams(location.hash.split('?')[1]))
+     if(move)window.scrollTo(0,0)
+   }catch{
+     if(ticket===current)main.innerHTML=empty('通话控制暂不可用','请检查站点资源。')
+   }
+   return
+ }
  if(screen==='playbooks'){
    try{
      const {createStudio}=await import('../playbooks/studio.js')
@@ -113,6 +136,20 @@ async function render(move=false){
      if(move)window.scrollTo(0,0)
    }catch{
      if(ticket===current)main.innerHTML=empty('业务剧本暂不可用','请刷新页面并检查站点资源。')
+   }
+   return
+ }
+ if(screen==='developer'){
+   try{
+     const {mount}=await import('../guides/developer.js')
+     if(ticket!==current)return
+     const focus=main.contains(document.activeElement)
+     mount(main,loc.id,toast)
+     if(move)window.scrollTo(0,0)
+     const link=main.querySelector('.guide-switch [aria-current]')
+     if(focus&&link instanceof HTMLElement)link.focus({preventScroll:true})
+   }catch{
+     if(ticket===current)main.innerHTML=empty('开发文档暂不可用','请核对站点的接口索引与版本记录。','<a class="btn" href="#deployment">返回部署指南</a>')
    }
    return
  }
@@ -128,11 +165,11 @@ async function render(move=false){
      if(sidebar){
        sidebar.scrollTop=offset
        const selected=sidebar.querySelector('[aria-current]')
-       if(selected.offsetTop<sidebar.scrollTop||selected.offsetTop+selected.offsetHeight>sidebar.scrollTop+sidebar.clientHeight)
+       if(selected instanceof HTMLElement&&(selected.offsetTop<sidebar.scrollTop||selected.offsetTop+selected.offsetHeight>sidebar.scrollTop+sidebar.clientHeight))
          sidebar.scrollTop=selected.offsetTop-sidebar.clientHeight/2
      }
      if(focus){
-       const active=[...main.querySelectorAll('a[href^="#"]')].find(a=>a.hash===location.hash)
+       const active=[...main.querySelectorAll('a[href^="#"]')].filter(a=>a instanceof HTMLAnchorElement).find(a=>a.hash===location.hash)
        const next=active||main
        next.focus({preventScroll:true})
      }
@@ -179,18 +216,18 @@ async function render(move=false){
 async function reload(more=false,notify=true){
  if(s.busy)return
  const btn=document.querySelector('[data-action=refresh]')
- if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true')}
+ if(btn instanceof HTMLButtonElement){btn.disabled=true;btn.setAttribute('aria-busy','true')}
  try {
    if(await refresh(s,more)){
-    if(isGuide(screen)||screen==='playbooks')return
+    if(isGuide(screen)||screen==='playbooks'||screen==='control')return
     await render()
     if(notify)toast(s.errors.length?'部分数据未能载入，请查看提示':more?'已载入更早的记录':'已更新通话记录')
    }
  }catch{
-   if(isGuide(screen)||screen==='playbooks')return
+   if(isGuide(screen)||screen==='playbooks'||screen==='control')return
    if(!s.calls.length)main.innerHTML=empty('暂时无法读取通话','请核对诊断接口和回放文件。','<button class="btn" data-action="refresh">重试</button>')
    else toast('更新失败，已保留上次记录')
- }finally{if(btn)btn.disabled=false}
+ }finally{if(btn instanceof HTMLButtonElement)btn.disabled=false}
 }
 function filter(patch,move=false){
  Object.assign(filters,{page:1},patch)
@@ -272,7 +309,8 @@ function act(a,b){
 }
 document.addEventListener('click',e=>{
  const target=e.target
- if(target.closest('#player,.pb-studio'))return
+ if(!(target instanceof Element))return
+ if(target.closest('#player,.pb-studio,.op-root,.dev-docs'))return
  if(target.closest('#voice-dialog')&&!target.closest('a[href^="#call/"]'))return
  const a=target.closest('a[href^="#call/"]')
  if(a&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){e.preventDefault();openCall(a.getAttribute('href'));return}
@@ -293,15 +331,17 @@ document.addEventListener('click',e=>{
  if(tr&&!window.getSelection()?.toString())openCall(tr.querySelector('a').getAttribute('href'))
 })
 document.addEventListener('input',e=>{
- if(e.target.id!=='search')return
- if(e.isComposing)return
+ if(!(e.target instanceof HTMLInputElement)||e.target.id!=='search')return
+ if(e instanceof InputEvent&&e.isComposing)return
  const {value,selectionStart,selectionEnd}=e.target
  filter({query:value})
  const el=document.getElementById('search')
+ if(!(el instanceof HTMLInputElement))return
  el.focus({preventScroll:true});el.setSelectionRange(selectionStart,selectionEnd)
 })
 document.addEventListener('change',e=>{
- if(e.target.closest('dialog,#player,.pb-studio'))return
+ if(!(e.target instanceof HTMLSelectElement||e.target instanceof HTMLInputElement))return
+ if(e.target.closest('dialog,#player,.pb-studio,.op-root'))return
  const {name,value}=e.target
  if(!name)return
  if(name==='date'&&value==='custom'){
@@ -323,12 +363,16 @@ document.addEventListener('change',e=>{
 })
 dialog.addEventListener('submit',e=>{
  e.preventDefault()
- const form=e.target,data=Object.fromEntries(new FormData(form))
+ const form=e.target
+ if(!(form instanceof HTMLFormElement))return
+ const data=Object.fromEntries(Array.from(new FormData(form),([name,value])=>[name,String(value)]))
  if(form.id==='noteForm'){
     if(updateNote(detail.call.id,{note:data.note.trim()})){dialog.close();render();toast('备注已保存到本机')}
  }else if(form.id==='filters'){
    if(data.start&&data.end&&data.start>data.end){
-    const end=form.elements.end;end.setCustomValidity('结束日期不得早于开始日期');end.reportValidity()
+    const end=form.elements.namedItem('end')
+    if(!(end instanceof HTMLInputElement))return
+    end.setCustomValidity('结束日期不得早于开始日期');end.reportValidity()
     form.oninput=()=>end.setCustomValidity('');return
    }
    const limit=Number(data.threshold);delete data.threshold
@@ -341,16 +385,21 @@ dialog.addEventListener('submit',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
- if(dialog.open||document.getElementById('voice-dialog').open||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return
+ if(!(e.target instanceof Element))return
+ if(dialog.open||document.querySelector('#voice-dialog[open]')||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return
  if(screen==='history'&&['ArrowUp','ArrowDown'].includes(e.key)&&!e.target.closest('input,select,textarea,button')){
-   const list=[...document.querySelectorAll('[data-open] .dt')]
+   const list=Array.from(document.querySelectorAll('[data-open] .dt')).filter(el=>el instanceof HTMLElement)
    if(!list.length)return
    e.preventDefault()
-   const i=list.indexOf(document.activeElement)
+   const i=list.findIndex(el=>el===document.activeElement)
    list[Math.max(0,Math.min(list.length-1,i<0?0:i+(e.key==='ArrowUp'?-1:1)))].focus()
    return
  }
  if(e.key==='Escape'&&detail)goBack()
+ if(e.key==='/'&&screen==='developer'&&!e.target.closest('input,select,textarea')){
+   const input=document.getElementById('api-query')
+   if(input){e.preventDefault();input.focus()}
+ }
  if(e.key==='/'&&screen==='history'&&!e.target.closest('input,select,textarea')){
     e.preventDefault();document.getElementById('search')?.focus()
  }
@@ -359,7 +408,7 @@ window.addEventListener('hashchange',()=>render(true))
 window.addEventListener('pagehide',()=>detail?.dispose())
 window.addEventListener('pageshow',e=>{if(e.persisted)render()})
 async function poll(){
- if(screen==='playbooks'&&!document.hidden){
+ if((screen==='playbooks'||screen==='control')&&!document.hidden){
    showPlaybookSeat(await getJSON('seat.json').catch(()=>null))
    return
  }
@@ -368,7 +417,7 @@ async function poll(){
  try {
    const previous=s.live
    await heartbeat(s)
-   if(isGuide(screen)||screen==='playbooks')return
+   if(isGuide(screen)||screen==='playbooks'||screen==='control')return
    const seat=document.getElementById('seat')
    if(seat)seat.innerHTML=seatStatus(s)
    const summary=document.getElementById('latest-seat')

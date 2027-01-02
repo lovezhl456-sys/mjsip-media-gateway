@@ -1,9 +1,10 @@
 package com.remond.speechgateway.sip;
 
-/** 首版电话侧支持的静态 RTP G.711 payload。 */
+/** 支持的 SDP 音频编码。Opus 的 PT 以每次协商结果为准。 */
 public enum SdpCodec {
     PCMU(0, "PCMU"),
-    PCMA(8, "PCMA");
+    PCMA(8, "PCMA"),
+    G722(9,"G722"), G729(18,"G729"), OPUS(111,"opus");
 
     private final int payloadType;
     private final String encodingName;
@@ -25,7 +26,9 @@ public enum SdpCodec {
         return switch (payloadType) {
             case 0 -> PCMU;
             case 8 -> PCMA;
-            default -> throw new IllegalArgumentException("unsupported G.711 payload type " + payloadType);
+            case 9 -> G722;
+            case 18 -> G729;
+            default -> throw new IllegalArgumentException("unsupported static audio payload type " + payloadType);
         };
     }
 }

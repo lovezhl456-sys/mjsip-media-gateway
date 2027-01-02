@@ -2,6 +2,8 @@
 
 [组件与数据边界](../architecture/java-control.md) · [技术总览](../README.md) · [原有双 WebSocket 部署](README.md) · [参数索引](configuration.md) · [可复现构建](reproduce.md)
 
+[实时媒体选项](configuration.md#实时媒体选项)按接入方式和分机解析。电话使用哪个编码由本次协商决定，不能根据服务已经加载扩展库来推断。Java 收包与前端处理不要求改变下游推理协议。
+
 **启动单元为一个 Java 进程、一套 Python 环境中的两个模型进程和独立 MySQL。** 文字模型客户端作为 `voice-llm` 随 Java 网关打包。本例仅面向本机回环的 SIP 9989。文字出口可选本机统一模型网关或已独立配置的直连服务。下图是直连部署。
 
 ```mermaid
@@ -162,7 +164,7 @@ bash deploy/java-atd.sh
 | `-Dmjsip.atd.bargeGuard=true` | 清晰短问能暂停，单独附和能继续播 | 误停、恢复抖动或明确停止指令变慢 |
 | `-Dmjsip.atd.contextFocus=true` | 只沿用当前意图和已交付内容 | 沿用已撤销字段、跳过业务限制或凭空代办 |
 | `-Dmjsip.atd.dualTurn=true` | Java 让 ASR 和 ATD 各自提供句末依据。显式 `MJSIP_ATD_TURN_MODE=asr` 时不启动判轮连接，`required` 时恢复原协议和就绪约束 |
-| `-Dmjsip.atd.idleCatchUp=true` | 直连 9989 经过长数字静音时同步送入一包已积压的静音，缩小下一句到达输入端的时差 | 输入少包、乱序、弱声变化、非静音内容误入或同条件未缩短实际等待 |
+| `-Dmjsip.atd.idleCatchUp=true` | 原固定缓冲的直连 9989 经过长数字静音时同步送入一包已积压的静音，缩小下一句到达输入端的时差 | 输入少包、乱序、弱声变化、非静音内容误入或同条件未缩短实际等待 |
 | `-Dmjsip.atd.freshTail=true` | 追问可提前补查末音，续说时跳过尚未开始的旧停顿复核 | 有效定稿延迟、吞尾字、识别漏段或消耗没有改善 |
 
 ### 关闭与恢复可选检测器

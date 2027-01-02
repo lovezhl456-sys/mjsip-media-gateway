@@ -19,7 +19,7 @@ final class PeerProbes {
     private final Set<String> javaRoutes;
     private static final int LIMIT = 512 * 1024;
 
-    PeerProbes(Environment env, ObjectMapper json, com.remond.speechgateway.config.DirectPolicy policy) {
+    PeerProbes(Environment env, ObjectMapper json, com.remond.speechgateway.routing.DirectPolicy policy) {
         this.json = json;
         routes = policy.activeRoutes();
         javaRoutes = policy.javaRoutes();

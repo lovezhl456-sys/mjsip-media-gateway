@@ -294,8 +294,8 @@ class CallerEvidenceTest extends OverlapCallFixture {
         try {
             System.setProperty(property,"nonabsolute");
             var evidence=new CallerEvidence(true,(k,p,n,t)->fail(k),Runnable::run,this::trace);
-            evidence.frame(new byte[320],new byte[640],20,20,false,false);
-            evidence.frame(new byte[320],new byte[640],40,40,false,false);
+            evidence.classify(new byte[320],20,20,false);
+            evidence.classify(new byte[320],40,40,false);
             assertEquals(List.of("vad_unavailable"),events);
             assertFalse(evidence.speaking());
             evidence.close();

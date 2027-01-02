@@ -17,6 +17,7 @@ public interface SpeechBackend extends AutoCloseable {
         @Override public SpeechStatus status() { return SpeechStatus.WAITING_AGENT; }
     };
 
+    /** 入口处于本腿媒体锁内。每帧通常 20 ms，阻塞推理和网络请求应投递到可取消的有界队列。 */
     void accept(long generation, PcmPacket packet);
 
     /** Reports admission of this frame at the backend boundary. */
@@ -28,9 +29,13 @@ public interface SpeechBackend extends AutoCloseable {
         }
     }
 
+    /** 采样可与收音、关闭并发。返回已冻结的本通指标，不以查询驱动状态变化。 */
+    default java.util.Map<String,Long> acousticMetrics() {return java.util.Map.of();}
     default void answered() {}
 
-    /** 原媒体线路已从保持或坐席桥接中恢复，旧代次已经作废。 */
+    /** 即将保持、桥接、播放提示或静音。只能更新本通状态或投递事件。 */
+    default void controlSuspended() {}
+    /** 旧代次已撤回。遇到切换异常可能以新代次再恢复一次。 */
     default void resumedAfterHold() {}
 
     default void dtmf(String digit) {}
@@ -58,7 +63,7 @@ public interface SpeechBackend extends AutoCloseable {
     /** Drops unsent telephone input captured before an accepted external interrupt. */
     default void discardTelephoneInputBefore(long cutNanos) {}
 
-    /** Lets the backend serialize an external media reset with its own playback state. */
+    /** 在返回前同步调用且只调用一次切代操作。后端播放锁先于会话锁获取，不得保留回调。 */
     default long interruptExternally(LongSupplier advanceGeneration) {
         return advanceGeneration.getAsLong();
     }
@@ -79,6 +84,7 @@ public interface SpeechBackend extends AutoCloseable {
 
     record LiveProbeEvent(long sequence, String kind, String delegationId, long atMillis) {}
 
+    /** 停止接纳新任务。即使取消失败也应逐项关闭，保留已经开始的用量清算。 */
     @Override
     void close();
 
@@ -95,8 +101,19 @@ public interface SpeechBackend extends AutoCloseable {
     /** 只有接纳时已进入关闭阶段的会话才返回 CLOSED。QUEUED 不代表已经发出。 */
     enum FrameAdmission { QUEUED, REJECTED, CLOSED }
 
-    interface Output {
+    /** 回执携带实际入队的电话参考音，独立合成测试入口可只回报发送完成。 */
+    @FunctionalInterface
+    interface TelephoneReceipt extends Runnable {
+        void sent(byte[] reference8k);
+        @Override default void run() { sent(null); }
+    }
 
+    interface Output {
+        default com.remond.speechgateway.media.dsp.AcousticProcessor.Mode frontend() {
+            return com.remond.speechgateway.media.dsp.AcousticProcessor.Mode.configured();
+        }
+
+        default void scene(String event,String scene,long ref,long generation) {}
         void play(long generation, byte[] pcm16le, int sampleRate);
         /** Queues one 20 ms frame. A receipt runs only after its RTP datagram is sent. */
         default boolean offerModelAudio(long generation, byte[] pcm16le, int sampleRate, Runnable transmitted) {

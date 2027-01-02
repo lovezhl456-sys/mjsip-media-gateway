@@ -1,6 +1,20 @@
 package com.remond.speechgateway.media;
 
-public record PcmPacket(byte[] pcm16le, int sampleRate, long timestampNs, long mediaCycle) {
+import com.remond.speechgateway.media.engine.AudioContext;
+import com.remond.speechgateway.media.engine.AudioOrigin;
+
+public record PcmPacket(byte[] pcm16le, int sampleRate, long timestampNs, long mediaCycle, AudioContext context) {
+    public PcmPacket(byte[] data, int rate, long timestamp, long cycle) {
+        this(data,rate,timestamp,cycle,null);
+    }
+    public boolean original() {return context==null || context.origin()==AudioOrigin.ORIGINAL;}
+    public byte[] wide16() {return context==null?null:context.wide16();}
+    public PcmPacket processed(byte[] data) {
+        // 窄带波形已经被改写，不能再绕过处理器使用未过滤的宽带副本。
+        return new PcmPacket(data,sampleRate,timestampNs,mediaCycle,
+                context==null ? null:new AudioContext(context.origin(),null));
+    }
+
 
     public static final long UNKNOWN_MEDIA_CYCLE = -1;
 

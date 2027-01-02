@@ -6,22 +6,25 @@ import com.remond.speechgateway.provider.AsrProvider;
 import com.remond.speechgateway.provider.EouProvider;
 import com.remond.speechgateway.provider.StreamingInputProvider;
 import com.remond.speechgateway.provider.SpeechBackend;
-import com.remond.speechgateway.provider.openai.SpeechBackendFactory;
+import com.remond.speechgateway.provider.BackendOpener;
+import com.remond.speechgateway.provider.SpeechBackendProvider.Call;
 import com.remond.speechgateway.provider.TenProvider;
 import java.util.ArrayList;
 import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.util.concurrent.ConcurrentHashMap;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Metrics;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
 public class SpeechPipeline {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(SpeechPipeline.class);
+    private final ConcurrentHashMap<String, InputObservers> observers = new ConcurrentHashMap<>();
+    private final MeterRegistry meters;
 
     private final List<StreamingInputProvider> providers;
-    private final SpeechBackendFactory backendFactory;
+    private final BackendOpener backendFactory;
 
     public SpeechPipeline(
             List<AsrProvider> asrProviders,
@@ -30,12 +33,18 @@ public class SpeechPipeline {
         this(asrProviders, eouProviders, tenProviders, null);
     }
 
+    public SpeechPipeline(List<AsrProvider> asr, List<EouProvider> eou, List<TenProvider> ten,
+            BackendOpener backend) {
+        this(asr, eou, ten, backend, Metrics.globalRegistry);
+    }
+
     @Autowired
     public SpeechPipeline(
             List<AsrProvider> asrProviders,
             List<EouProvider> eouProviders,
             List<TenProvider> tenProviders,
-            SpeechBackendFactory backendFactory) {
+            BackendOpener backendFactory, MeterRegistry meters) {
+        this.meters = meters;
         this.backendFactory = backendFactory;
         List<StreamingInputProvider> combined = new ArrayList<>(
                 asrProviders.size() + eouProviders.size() + tenProviders.size());
@@ -46,7 +55,7 @@ public class SpeechPipeline {
     }
 
     public SpeechBackend openBackend(String sessionId, int sampleRate, SpeechBackend.Output output) {
-        return backendFactory == null ? SpeechBackend.IDLE : backendFactory.open(sessionId, sampleRate, output);
+        return backendFactory == null ? SpeechBackend.IDLE : backendFactory.open(null, new Call(sessionId, sampleRate, null, output));
     }
 
     public SpeechBackend openBackend(String sessionId, int sampleRate, TranslationLanguages languages,
@@ -54,7 +63,7 @@ public class SpeechPipeline {
         if (languages == null) {
             return openBackend(sessionId, sampleRate, output);
         }
-        return backendFactory == null ? SpeechBackend.IDLE : backendFactory.open(sessionId, sampleRate, languages, output);
+        return backendFactory == null ? SpeechBackend.IDLE : backendFactory.open(null, new Call(sessionId, sampleRate, languages, output));
     }
 
     public SpeechBackend openBackend(String sessionId, int sampleRate, TranslationLanguages languages,
@@ -62,56 +71,48 @@ public class SpeechPipeline {
         if (calledNumber == null || backendFactory == null) {
             return openBackend(sessionId, sampleRate, languages, output);
         }
-        return backendFactory.openRouted(calledNumber, sessionId, sampleRate, languages, output);
+        return backendFactory.open(calledNumber, new Call(sessionId, sampleRate, languages, output));
     }
 
     public void onSessionStarted(String sessionId, int sampleRate) {
-        List<StreamingInputProvider> opened = new ArrayList<>(providers.size());
+        if (providers.isEmpty()) return;
+        var group = new InputObservers(sessionId, providers, meters);
+        if (observers.putIfAbsent(sessionId, group) != null)
+            throw new IllegalStateException("该会话的输入观察者尚未释放");
         try {
-            for (StreamingInputProvider provider : providers) {
-                opened.add(provider);
-                provider.open(sessionId, sampleRate);
-            }
-        } catch (RuntimeException error) {
-            for (int index = opened.size() - 1; index >= 0; index--) {
-                try {
-                    opened.get(index).close(sessionId);
-                } catch (RuntimeException closeError) {
-                    error.addSuppressed(closeError);
-                }
-            }
-            throw error;
+            group.open(sampleRate);
+        } catch (RuntimeException | Error failure) {
+            observers.remove(sessionId, group);
+            throw failure;
         }
+    }
+
+    void observe(String sessionId, com.remond.speechgateway.diagnostics.signal.CallTrace.Leg trace) {
+        var group = observers.get(sessionId);
+        if (group != null) group.observe(trace);
     }
 
     public void onAudio(String sessionId, long generation, PcmPacket packet) {
-        for (StreamingInputProvider provider : providers) {
-            try {
-                provider.accept(sessionId, generation, packet);
-            } catch (RuntimeException error) {
-                LOGGER.warn("语音输入 provider {} 处理音频失败，保留其他媒体链路",
-                        provider.getClass().getName(), error);
-            }
-        }
+        var group = observers.get(sessionId);
+        if (group != null) group.audio(generation, packet);
     }
 
     public void onInterrupt(String sessionId, long generation, String reason) {
-        for (StreamingInputProvider provider : providers) {
-            try {
-                provider.interrupt(sessionId, generation, reason);
-            } catch (RuntimeException error) {
-                LOGGER.warn("语音输入 provider {} 处理中断失败", provider.getClass().getName(), error);
-            }
-        }
+        onInterrupt(sessionId, generation, reason, true);
+    }
+
+    void onInterrupt(String sessionId, long generation, String reason, boolean discardInput) {
+        var group = observers.get(sessionId);
+        if (group != null) group.cut(generation, reason, discardInput);
+    }
+
+    void discardInput(String sessionId) {
+        var group = observers.get(sessionId);
+        if (group != null) group.discard();
     }
 
     public void onSessionClosed(String sessionId) {
-        for (StreamingInputProvider provider : providers) {
-            try {
-                provider.close(sessionId);
-            } catch (RuntimeException error) {
-                LOGGER.warn("语音输入 provider {} 关闭失败", provider.getClass().getName(), error);
-            }
-        }
+        var group = observers.get(sessionId);
+        if (group != null) group.close(() -> observers.remove(sessionId, group));
     }
 }

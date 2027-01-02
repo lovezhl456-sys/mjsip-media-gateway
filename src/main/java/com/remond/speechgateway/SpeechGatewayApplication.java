@@ -3,7 +3,7 @@ package com.remond.speechgateway;
 import com.remond.speechgateway.config.GatewayProperties;
 import com.remond.speechgateway.config.RecordingProperties;
 import com.remond.speechgateway.config.SessionSetupProperties;
-import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import com.remond.speechgateway.provider.moss.MossSettings;
 import com.remond.speechgateway.provider.openai.LiveSettings;
 import com.remond.speechgateway.provider.openai.SpeechSettings;

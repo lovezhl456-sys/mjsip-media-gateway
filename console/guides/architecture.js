@@ -122,7 +122,9 @@ export function findComponent(maps,loc,modal){
  const rows=Object.entries(maps).flatMap(([key,map])=>map.nodes.map(n=>({key,map,n})))
  const search=`<label class="lookup">${icon('search')}<input type="search" placeholder="输入组件、模型、端口或类名" aria-label="搜索组件" autofocus></label><div class="found"></div>`
  modal('定位架构组件',search)
- const input=document.querySelector('#dialog .lookup input'),box=document.querySelector('#dialog .found')
+ const searchField=document.querySelector('#dialog .lookup input'),box=document.querySelector('#dialog .found')
+ if(!(searchField instanceof HTMLInputElement&&box instanceof HTMLElement))return
+ const input=searchField
  function show(){
   const query=input.value.trim().toLowerCase()
   const matches=rows.filter(({key,n,map})=>
@@ -133,6 +135,7 @@ export function findComponent(maps,loc,modal){
  input.oninput=show
  input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)box.querySelector('a')?.click()}
  box.onclick=e=>{
+  if(!(e.target instanceof Element))return
   const a=e.target.closest('a')
   if(!a)return
   input.closest('dialog').close()

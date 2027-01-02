@@ -109,9 +109,13 @@ async function verify(){
            const stat=[...(await pc.getStats()).values()].find(r=>r.type==="inbound-rtp");
            diag.energy=stat?.totalAudioEnergy;
          }
+         const stats=await pc.getStats();
+         const outbound=[...stats.values()].find(x=>x.type==="outbound-rtp"&&x.kind==="audio");
+         diag.encoded=stats.get(outbound?.codecId)?.mimeType;
          await s.bye();await delay(280);return diag;
        }finally{await ua.stop();await ctx.close();}
      },{local,mode});
+     if(process.env.MJSIP_TEST_MEDIA_ENGINE==="1")assert.equal(result.media.encoded?.toLowerCase(),"audio/opus");
      if(mode==="keys")assert.equal(result.media.digits.join(""),"11#*07");
      if(mode==="captions"){
        assert.deepEqual(result.media.translation.map(t=>t.text),["星期五三点。","Friday","at three."]);

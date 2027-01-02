@@ -106,6 +106,7 @@ node console/tools/stage-site.mjs "$SITE" "$SEAT" "$CONF"`),
  mkdir -p "$SITE/archive" && set -C && printf '%s\\n' '{"calls":[]}' > "$SITE/archive/calls.json")`),
   '只在首次接入或路由有变化时，把核对过的配置片段放入 8080 的本机 server，执行 nginx -t 通过后再执行 nginx -s reload。限制回环和同源访问，保留诊断只读限制。',
   '网页拨号需向 19792 的 /v1/voice-test/ws 转发 /voice-center/voice-test/ws。受管日常版默认启用。手动部署用 MJSIP_ATD_VOICE_TEST=true 启用，设 false 后重启可关闭。',
+  '通话控制使用 api/operations 下的 workspace、trace、command、policy。随 MJSIP_PLAYBOOK_DIR 启用 operations 私有目录。从单通诊断查看转接与信令。修改媒体缓冲后，下一通电话才生效。',
   '业务剧本用独立的 api/playbooks 路径，写入只接受本机同源操作票。受管版给 Java 指定 MJSIP_PLAYBOOK_DIR，首次绑定 9988 的模拟流程。先演练，再发布。切换版本只影响新来电。可选人工坐席需要启用直连呼控。',
   '在 8790 启动并确认 9989 可接听。点顶部「语音测试」，输入 9989，确认使用 GPT 及必要文字外发后点击拨打。麦克风授权仅在拨号时申请。挂断后可以查看本通诊断。',
   script('核对本机入口',`curl -q --noproxy '*' -fsS -o /dev/null http://127.0.0.1:8080/voice-center/

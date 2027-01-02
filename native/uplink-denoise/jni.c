@@ -4,6 +4,7 @@
 
 extern void *denoise_create(void);
 extern bool denoise_process(void *state, unsigned char *pcm);
+extern bool denoise_wide(void *state, unsigned char *pcm);
 extern void denoise_destroy(void *state);
 
 JNIEXPORT jlong JNICALL Java_com_remond_speechgateway_media_UplinkDenoiser_create(JNIEnv *env, jclass cls) {
@@ -12,12 +13,17 @@ JNIEXPORT jlong JNICALL Java_com_remond_speechgateway_media_UplinkDenoiser_creat
 
 JNIEXPORT jboolean JNICALL Java_com_remond_speechgateway_media_UplinkDenoiser_process(
         JNIEnv *env, jclass cls, jlong handle, jbyteArray pcm) {
-    jbyte frame[320];
-    if (!handle || !pcm || (*env)->GetArrayLength(env, pcm) != sizeof(frame)) return JNI_FALSE;
-    (*env)->GetByteArrayRegion(env, pcm, 0, sizeof(frame), frame);
-    if ((*env)->ExceptionCheck(env) || !denoise_process((void *)(intptr_t)handle, (unsigned char *)frame))
-        return JNI_FALSE;
-    (*env)->SetByteArrayRegion(env, pcm, 0, sizeof(frame), frame);
+    if (!handle || !pcm) return JNI_FALSE;
+    jsize n=(*env)->GetArrayLength(env,pcm);
+    if (n!=320 && n!=640) return JNI_FALSE;
+    jbyte frame[640];
+    (*env)->GetByteArrayRegion(env,pcm,0,n,frame);
+    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+    void *stream=(void *)(intptr_t)handle;
+    bool ok=n==640 ? denoise_wide(stream,(unsigned char *)frame)
+                   : denoise_process(stream,(unsigned char *)frame);
+    if (!ok) return JNI_FALSE;
+    (*env)->SetByteArrayRegion(env,pcm,0,n,frame);
     return !(*env)->ExceptionCheck(env);
 }
 

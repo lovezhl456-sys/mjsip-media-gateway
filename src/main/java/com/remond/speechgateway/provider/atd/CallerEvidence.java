@@ -13,14 +13,22 @@ final class CallerEvidence implements AutoCloseable {
     private final BiConsumer<String,Long> trace;
     private WebRtcVad vad;
     private boolean vadError,speakerError;
+    private final boolean decisions;
+    private volatile long classified, positives;
     private long currentTurn,risingAt=-1;
 
     CallerEvidence(boolean enabled,SpeechActivity.Marker marker,Consumer<Runnable> loop,
                    BiConsumer<String,Long> trace) {
+        this(enabled,marker,loop,trace,com.remond.speechgateway.media.dsp.AcousticProcessor.Mode.OFF);
+    }
+
+    CallerEvidence(boolean enabled,SpeechActivity.Marker marker,Consumer<Runnable> loop,
+                   BiConsumer<String,Long> trace,com.remond.speechgateway.media.dsp.AcousticProcessor.Mode mode) {
         this.trace=trace;
         activity=new SpeechActivity(marker);
         String path=enabled ? System.getProperty("mjsip.atd.vadLibrary","") : "";
-        if (!path.isBlank()) {
+        decisions=!path.isBlank() || mode==com.remond.speechgateway.media.dsp.AcousticProcessor.Mode.BALANCED;
+        if (!path.isBlank() || enabled && mode!=com.remond.speechgateway.media.dsp.AcousticProcessor.Mode.OFF) {
             try { vad=new WebRtcVad(path); }
             catch (LinkageError | RuntimeException unavailable) { vadError=true; }
         }
@@ -52,10 +60,17 @@ final class CallerEvidence implements AutoCloseable {
     }
 
     boolean rising(long now) { return risingAt==now && speaking(); }
-    boolean speaking() { return vad!=null && activity.active(); }
+    boolean speaking() { return decisions && vad!=null && activity.active(); }
+    void counters(java.util.Map<String,Long> values) {
+        values.put("webrtcFrames",classified);
+        values.put("webrtcSpeech",positives);
+        values.put("webrtcReady",vad!=null?1L:0L);
+    }
     boolean other(long at) { return speaker!=null && speaker.other(at); }
 
-    synchronized void frame(byte[] raw,byte[] pcm,long end,long timestampNs,boolean near,boolean echo) {
+    boolean vadReady() { return vad!=null; }
+
+    synchronized void classify(byte[] raw,long end,long timestampNs,boolean echo) {
         if (vad!=null) {
             int result;
             try { result=vad.process(raw); } catch (LinkageError invalid) { result=-1; }
@@ -63,13 +78,20 @@ final class CallerEvidence implements AutoCloseable {
                 closeVad();
                 vadError=true;
             } else {
+                if (!echo) {
+                    classified++;
+                    if (result>0) positives++;
+                }
                 boolean previous=activity.active();
                 if (activity.frame(result>0 && !echo,end,timestampNs,currentTurn) && !previous) risingAt=end;
             }
         }
         if (vadError) { trace.accept("vad_unavailable",end); vadError=false; }
         if (speakerError) { trace.accept("speaker_unavailable",end); speakerError=false; }
-        if (speaker!=null) speaker.frame(pcm,end,near && (vad==null || activity.active()),echo);
+    }
+
+    synchronized void observeSpeaker(byte[] pcm,long end,boolean near,boolean echo) {
+        if (speaker!=null) speaker.frame(pcm,end,near && (!decisions || vad==null || activity.active()),echo);
     }
 
     private void closeVad() {

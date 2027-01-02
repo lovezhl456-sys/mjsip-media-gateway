@@ -14,8 +14,8 @@ class TaskStateTest {
 
     @Test void correctionOnlyReplacesSpecifiedFields() {
         var s=step(first(),"改成周四，时间不变",3);
-        assertEquals(new TaskState.Slot("周四",3,"周三"),s.fields().get("day"));
-        assertEquals(new TaskState.Slot("下午三点",1,""),s.fields().get("time"));
+        assertEquals(new TaskSlot("周四",3,"周三"),s.fields().get("day"));
+        assertEquals(new TaskSlot("下午三点",1,""),s.fields().get("time"));
         var next=step(s,"不是三个人，是两个人，改到周五",5);
         assertEquals("两个人",next.fields().get("party").value());
         assertEquals("周四",next.fields().get("day").previous());

@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID, uuid5
 import re
 import selectors
+import socket
 import struct
 import sys
 import time

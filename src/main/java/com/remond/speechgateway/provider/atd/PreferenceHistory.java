@@ -1,17 +1,16 @@
 package com.remond.speechgateway.provider.atd;
 
 import java.util.*;
-import com.remond.speechgateway.provider.atd.TaskState.Slot;
 
 /** 只在 accept 时替换的不可变编辑记录，一次修订可以同时改多个字段。回退不进入撤回栈。 */
 record PreferenceHistory(List<Edit> edits, List<String> retired, String waitingPeriod) {
     private static final int LIMIT=10;
-    private record Edit(long version,String field,Slot before,boolean pending,String period) {}
+    private record Edit(long version,String field,TaskSlot before,boolean pending,String period) {}
     static final PreferenceHistory EMPTY=new PreferenceHistory(List.of(),List.of(),"");
     PreferenceHistory { edits=List.copyOf(edits); retired=List.copyOf(retired); }
     private static final List<String> KEYS=List.of("day","time","party","seat");
 
-    PreferenceHistory update(Map<String,Slot> before,Set<String> ambiguous, Map<String,Slot> now,Set<String> pending,
+    PreferenceHistory update(Map<String,TaskSlot> before,Set<String> ambiguous, Map<String,TaskSlot> now,Set<String> pending,
                              long version,String nextPeriod){
         var next=new ArrayList<>(edits);
         var omitted=new ArrayList<>(retired);
@@ -28,19 +27,19 @@ record PreferenceHistory(List<Edit> edits, List<String> retired, String waitingP
     }
 
     // 新预约没有可撤回的上一笔操作，旧值仅用于防止本通再次答成旧需求。
-    PreferenceHistory restart(Map<String,Slot> before,Map<String,Slot> now) {
+    PreferenceHistory restart(Map<String,TaskSlot> before,Map<String,TaskSlot> now) {
         var omitted=new ArrayList<>(retired);
         before.values().forEach(s->omitted.add(s.value()));
         return new PreferenceHistory(List.of(),activeOnly(omitted,now),"");
     }
 
-    PreferenceHistory discard(String target,Map<String,Slot> now) {
+    PreferenceHistory discard(String target,Map<String,TaskSlot> now) {
         var omitted=new ArrayList<>(retired);
         omitted.add(target);
         return new PreferenceHistory(edits,activeOnly(omitted,now),waitingPeriod);
     }
 
-    PreferenceHistory undo(String target,Map<String,Slot> now,Set<String> pending) {
+    PreferenceHistory undo(String target,Map<String,TaskSlot> now,Set<String> pending) {
         var next=new ArrayList<>(edits);
         var omitted=new ArrayList<>(retired);
         String restored=waitingPeriod;
@@ -52,7 +51,7 @@ record PreferenceHistory(List<Edit> edits, List<String> retired, String waitingP
             step=edit.version();
             if (edit.field().equals("time")) restored=edit.period();
             next.remove(i);
-            Slot discarded=now.remove(edit.field());
+            TaskSlot discarded=now.remove(edit.field());
             if (discarded!=null) omitted.add(discarded.value());
             if (edit.before()!=null) now.put(edit.field(),edit.before());
             if (edit.pending()) pending.add(edit.field()); else pending.remove(edit.field());
@@ -61,7 +60,7 @@ record PreferenceHistory(List<Edit> edits, List<String> retired, String waitingP
         return new PreferenceHistory(next,activeOnly(omitted,now),restored);
     }
 
-    private static List<String> activeOnly(List<String> candidates,Map<String,Slot> now){
+    private static List<String> activeOnly(List<String> candidates,Map<String,TaskSlot> now){
         return candidates.stream().skip(Math.max(0,candidates.size()-4L*LIMIT)).distinct()
                 .filter(s->now.values().stream().noneMatch(v->v.value().equals(s))).toList();
     }

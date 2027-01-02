@@ -53,7 +53,7 @@ public final class WebRtcChannels {
     public static AudioChannel create(WebRtcOffer offer, UdpManager udp,
             PriorityQueueScheduler scheduler, int jitterBufferMs) {
         var formats=new RTPFormats(2);
-        formats.add(AVProfile.audio.find(offer.pt()).clone());
+        formats.add(AVProfile.audio.find(offer.format().codec().payloadType()).clone());
         if (offer.eventPt() != null) formats.add(AVProfile.audio.find(AVProfile.telephoneEventsID).clone());
         var dsp = new DspFactoryImpl();
         dsp.addCodec(org.restcomm.media.core.codec.g711.ulaw.Encoder.class.getName());

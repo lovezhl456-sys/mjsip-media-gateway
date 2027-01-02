@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.policy;
 
+import com.remond.speechgateway.provider.atd.policy.language.Consultation;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -178,7 +179,7 @@ record CallerTask(Map<String,String> fields, List<String> pending, boolean booki
     /** 时间是来电人的意向，不能当成可订时段。一次识别可能同时包含原选择和改口。 */
     String bookingRequest(String question,boolean trackFields) {
         String spoken=question.replaceAll("(?<!是)不是[，,、。]","不对").replaceAll("[，,、。！!\\s]+","");
-        if (BusinessIntent.advice(spoken)) return "";
+        if (Consultation.advice(spoken)) return "";
         // 单独更改日期时，末尾缺少单位的数字不能改写原时刻或人数。
         if (trackFields && booking && pending.isEmpty() && spoken.length()<=64) {
             String day=fields.get("day"),time=fields.get("time");

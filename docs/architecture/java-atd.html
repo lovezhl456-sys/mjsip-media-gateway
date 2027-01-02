@@ -71,7 +71,7 @@ details[open].technical summary{color:var(--accent)}
 <header>
 <div class="meta"><b>通话架构　/　9989 本机直连</b><span>SIP / WebRTC / WS　·　ATD CASCADE</span></div>
 <h1>Java 语音中控与 Fish ATD 如何配合</h1>
-<p>Java 掌握话轮、识别窗口、文字请求、预算和播放权。Python 只做本机模型推理。来电人插话时，Java 依据已发出的内容决定暂停、撤销或重新回答。</p>
+<p>网关按号码选择已绑定的语音后端。图中展示 Java ATD 路径。Java 掌握话轮、识别窗口、文字请求、预算和播放权。Python 只做本机模型推理。来电人插话时，Java 依据已发出的内容决定暂停、撤销或重新回答。</p>
 <p>可选的 WebRTC VAD 标记上行人声。短稿与 ATD 一起支持提前暂停。CAM++ 比较通内声音，Java 结合已播内容判断话说给谁。VoxLock 只供离线对照。TEN Q4 可选复核本机短稿，只有未完句能申请一次额外等待，提交权仍在 Java。</p>
 </header>
 <figure>
@@ -137,7 +137,7 @@ details[open].technical summary{color:var(--accent)}
 <path d="M340 232 H500" stroke="var(--rule)" stroke-width="1" fill="none"/>
 <text x="340" y="266" font-family="var(--sans)" font-size="14" font-weight="600" text-anchor="start" letter-spacing="0" fill="var(--muted)">接入</text>
 <text x="340" y="296" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">接听、路由、挂断</text>
-<text x="340" y="322" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">解码与回声抑制</text>
+<text x="340" y="322" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">时钟、解码与回声抑制</text>
 <path d="M340 344 H500" stroke="var(--rule)" stroke-width="1" fill="none"/>
 <text x="340" y="376" font-family="var(--sans)" font-size="14" font-weight="600" text-anchor="start" letter-spacing="0" fill="var(--muted)">播放</text>
 <text x="340" y="406" font-family="var(--sans)" font-size="16" font-weight="500" text-anchor="start" letter-spacing="0" fill="var(--ink)">每 20 毫秒送一帧</text>
@@ -195,10 +195,11 @@ details[open].technical summary{color:var(--accent)}
 <section aria-labelledby="life">
 <h2 id="life"><span>01</span>同一个业务分机，可以从哪里接进来</h2>
 <div class="changes">
-<article><h3>SIP 电话</h3><p>MjSIP 接收 SIP/UDP 呼叫，按被叫选择语音后端。Media Core 管理 RTP、RTCP、G.711 编解码和 DTMF。上游可以是受控终端，也可以是已有的 FreeSWITCH。</p></article>
+<article><h3>SIP 电话</h3><p>MjSIP 接收 SIP/UDP 呼叫，按被叫选择语音后端。Media Core 管理 RTP、RTCP、编解码和 DTMF。基础电话走 G.711，可选 Opus、G.722、G.729。上游可以是受控终端，也可以是已有的 FreeSWITCH。</p></article>
 <article><h3>WebRTC 浏览器</h3><p>浏览器通过 SIP over WebSocket 协商，音频走 ICE Lite 和 DTLS-SRTP。浏览器与电话共用会话索引和媒体资源。开启 9989 的 SIP 路由不会自动开放浏览器。</p></article>
-<article><h3>人工坐席</h3><p>Java 先保持原通话并隔离旧答，待坐席媒体就绪再双向桥接。人工语音不进入 AI 的正常识别链路。退回 AI 时换一个播放代次并重新划定收音边界。</p></article>
+<article><h3>人工坐席</h3><p>Java 先保持原通话并隔离旧答，待坐席媒体就绪再双向桥接。人工语音不进入 AI 的正常识别链路。退回 AI 时换一个播放代次并重新划定收音边界。若切换通知失败，先用新代次恢复一次，仍失败则结束该腿。</p></article>
 </div>
+<p class="ex"><strong>通话控制。</strong> Java 按腿选择缓冲，用媒体代次撤销旧播报。转接按尝试追踪信令，双向桥接后分别记录首帧，坐席退出再核对恢复和非静音发送。</p>
 <p class="ex"><strong>9988 业务剧本。</strong> 来电固定已发布的版本。Java 消费正式转写、电话按键和独立超时。查单与预约回执经后台返回，旧结果不能抢回播放权。完整分句发完才推进后续步骤。转接等待实际桥接，人工通话结束可恢复原场景。发布与回退只切换新来电。</p>
 <p class="ex"><strong>网页语音测试。</strong> 在 8080 站点拨打 9989 时，<code>voice-test.v1</code> 在同一条 WebSocket 交错传输 SIP 和完整 RTP。独立组件与 Java 网关共用席位、判轮和播放授权，不占用 UDP 媒体端口。打断后按代次清除待播放音频。诊断分别记录网络发送与浏览器渲染。</p>
 <p class="ex"><strong>可选统一模型入口。</strong> 9989 可以经同一回环端口连接独立检测器、两种识别模型、Kokoro 和 GPT。日常电话默认 GPT-6 Luna，固定评测使用 GPT-5.4 mini。语音留在本机，文字经授权交给 GPT。日常和评测共用每天 50 美元。连接检测器时先核对 <code>atd-detector/1</code> 首帧，语音推理使用 <code>atd-inference/1</code>。Java 持有单席、计费快照与播放权。旧兼容事件流不能直接接入。</p>
@@ -206,16 +207,19 @@ details[open].technical summary{color:var(--accent)}
 </section>
 <section aria-labelledby="clocks">
 <h2 id="clocks"><span>02</span>一帧声音经过哪些转换</h2>
-<p class="guide">电话侧解码后处理回声。弱声插话可让判轮器单独听一份限幅放大的副本，主识别保留原音。回答按分句返回，Java 切成小帧送往媒体层。</p>
+<p class="guide">G.711 上行 10、20、30 或 40 毫秒的音频包统一切为 20 毫秒帧。均衡模式从已发音频定位采样点延迟和第二条回声路径，双讲时保护近端。弱声判轮可用独立副本，主识别可单独使用 AGC2。回答按分句返回，Java 切成小帧送往媒体层。</p>
 <div class="band">
-<div><strong>电话收发</strong><b>8 kHz</b><small>20 毫秒 G.711 载荷 160 字节，解码成 320 字节单声道 PCM16。</small></div>
+<div><strong>电话解码</strong><b>8 / 16 kHz</b><small>G.711 和 G.729 输出窄带。G.722 和 Opus 保留单源宽带副本。</small></div>
 <div><strong>判轮和识别</strong><b>16 kHz</b><small>每帧 640 字节 PCM16LE。Java 按采样位置切出识别窗口，启用 ATD 时另送一份连续帧。</small></div>
 <div><strong>合成输出</strong><b>24 kHz</b><small>20 毫秒音频为 960 字节。Java 对齐分句末帧，再按电话媒体格式转换。</small></div>
-<div><strong>电话发送</strong><b>3 帧</b><small>最多三帧等待回执。插话时可收至两帧，已到对端的声音无法撤回。</small></div>
+<div><strong>合成发送</strong><b>3 帧</b><small>最多三帧等待回执。插话时可收至两帧，已到对端的声音无法撤回。</small></div>
 </div>
 <p class="note">20 毫秒是媒体帧长。320 毫秒是 ATD 一拍的音频跨度。两者都不代表用户问完后的实际等待。预合成能与判轮重叠，终端还有网络和播放缓冲。</p>
+<details class="technical"><summary>网络抖动时，哪些声音能参与起声判断</summary>
+<p>自适应接收区分偶发尖峰与持续拥塞，跟踪收发时钟偏差，最高目标 140 毫秒。每拍按 RTP 时间戳取音，迟到包不能回插。原包缺失时，Opus 可借已到的下一包做带内纠错，反复错过真实冗余才预留额外等待。其余缺口用历史波形或静音填充，连续最多三拍。长中断重新缓冲。补偿音保留在识别时间轴上，不计为近端人声。</p>
+<p>WebRTC VAD 每 20 毫秒观察电话音频，TinySilero 每 32 毫秒输出一次语音概率。两路人声证据配合噪声底保护弱声。增益处理仅用于识别副本。原话轮控制仍需结合转写和播放上下文。结束快照分开记录本端欠载、真实解码和对端接收报告。</p></details>
 <details class="technical"><summary>上行包积压后，怎样让下一问及时进来</summary>
-<p>直连入口可开启 <code>idleCatchUp</code>。持续收到两秒数字静音且连续十帧落后至少 30 毫秒时，检查队首三个 G.711 包的编码、序号、时间戳和全部样本。三包连续且全静音，才把第一包在同一拍交给中控，仍留两包。只要有背景声、弱音或顺序不确定，就沿用原有节拍。不会删除样本，也不改变电话下行语速。</p></details>
+<p>使用原固定 G.711 缓冲的直连入口可开启 <code>idleCatchUp</code>。持续收到两秒数字静音且连续十帧落后至少 30 毫秒时，检查队首三个 G.711 包的编码、序号、时间戳和全部样本。三包连续且全静音，才把第一包在同一拍交给中控，仍留两包。只要有背景声、弱音或顺序不确定，就沿用原有节拍。不会删除样本，也不改变电话下行语速。</p></details>
 </section>
 <section aria-labelledby="turn">
 <h2 id="turn"><span>03</span>为什么停顿不一定触发回答</h2>

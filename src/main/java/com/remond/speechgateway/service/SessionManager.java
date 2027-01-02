@@ -1,8 +1,12 @@
 package com.remond.speechgateway.service;
 
-import com.remond.speechgateway.config.DirectPolicy;
+import com.remond.speechgateway.diagnostics.signal.CallTrace;
+import com.remond.speechgateway.config.MediaPolicySource;
+
+import com.remond.speechgateway.routing.DirectPolicy;
 import com.remond.speechgateway.config.GatewayProperties;
 import com.remond.speechgateway.config.SessionSetupProperties;
+import com.remond.speechgateway.support.CleanupAccumulator;
 import com.remond.speechgateway.diagnostics.CallJournal;
 import com.remond.speechgateway.domain.SessionSnapshot;
 import com.remond.speechgateway.media.MediaRuntimePort;
@@ -76,6 +80,12 @@ public final class SessionManager implements SmartLifecycle {
     private DirectPolicy direct;
     @Autowired(required = false)
     private BrowserPeer activeCall;
+    @Autowired(required=false) private CallTrace tracing = CallTrace.OFF;
+    public CallTrace tracing() { return tracing; }
+    public MediaPolicySource.Selection mediaPolicy(String number,String channel) {
+        return buffers==null ? null:buffers.select(number,channel);
+    }
+    @Autowired(required=false) private MediaPolicySource buffers;
     private volatile boolean running = true;
     private volatile boolean mediaCleanupDrained;
 
@@ -128,6 +138,7 @@ public final class SessionManager implements SmartLifecycle {
         registry.gauge("speech.gateway.active.sessions", this,
                 manager -> manager.sessions.values().stream().filter(entry -> entry.session != null).count());
         registry.gauge("speech.gateway.media.slots.used", mediaSlots, AtomicInteger::get);
+        registry.gauge("speech.gateway.probe.quarantined", this, owner -> owner.probeFailure == null ? 0 : 1);
         registry.gauge("speech.gateway.cleanup.business.pending", pendingBusinessCleanup, AtomicInteger::get);
         registry.gauge("speech.gateway.setup.queue.depth", setupPool, pool -> pool.getQueue().size());
         registry.gauge("speech.gateway.cleanup.queue.depth", mediaCleanupPool, pool -> pool.getQueue().size());
@@ -140,6 +151,71 @@ public final class SessionManager implements SmartLifecycle {
         Thread thread = new Thread(task, name);
         thread.setDaemon(true);
         return thread;
+    }
+
+    private AudioProbe probe;
+    private volatile Throwable probeFailure;
+
+    /** 单路短时返听。只占媒体端口，至少为正常来电留一席，不装配模型或业务流水线。 */
+    public synchronized AudioProbe openAudioProbe(com.remond.speechgateway.media.webrtc.WebRtcOffer offer) {
+        synchronized(registrationLock) {
+            if (probeFailure != null) throw new IllegalStateException("返听清理失败，已隔离端口");
+            if(!running || probe!=null || availableMediaSlots()<2) throw new IllegalStateException("没有闲置的探测席位");
+            mediaSlots.incrementAndGet();
+        }
+        MediaSessionPort media;
+        try {
+            media = mediaRuntime.open(new MediaSessionSpec("rtc-" + UUID.randomUUID(), offer.codecView(), 8, offer));
+        } catch (RuntimeException | Error failure) {
+            mediaSlots.decrementAndGet();
+            throw failure;
+        }
+        AudioProbe opened = new AudioProbe(media);
+        probe = opened;
+        try {
+            opened.listen();
+            return opened;
+        } catch (RuntimeException | Error failure) {
+            try { opened.close(); }
+            catch (RuntimeException | Error closing) {
+                if (failure != closing) failure.addSuppressed(closing);
+            }
+            throw failure;
+        }
+    }
+
+    public final class AudioProbe implements AutoCloseable {
+        private final MediaSessionPort media;
+        private final java.util.concurrent.atomic.LongAdder returned=new java.util.concurrent.atomic.LongAdder();
+
+        private AudioProbe(MediaSessionPort media) { this.media = media; }
+
+        private void listen() {
+            media.setPcmListener(frame -> {
+                if (frame.original()) media.offerWide(1, frame.pcm16le(), frame.wide16(), returned::increment, false);
+            });
+        }
+        public String answer(){return media.sdpAnswer();}
+        public java.util.Map<String,Object> metrics() {
+            return java.util.Map.of("packets",media.receivedRtpPackets(),"returned",returned.sum(),
+                    "audio",media.audioMetrics());
+        }
+        @Override public void close() {
+            synchronized(SessionManager.this) {
+                if (probe != this) return;
+                probe = null;
+                try {
+                    media.close();
+                    mediaSlots.decrementAndGet();
+                } catch (RuntimeException | Error failure) {
+                    // 未确认媒体关闭时禁止复用端口，其他会话仍可正常回收。
+                    probeFailure = failure;
+                    registry.counter("speech.gateway.probe.cleanup.failed").increment();
+                    LOGGER.warn("返听媒体清理失败，端口已隔离 cause={}", failure.getClass().getSimpleName());
+                    throw failure;
+                }
+            }
+        }
     }
 
     public int availableMediaSlots() {
@@ -184,6 +260,9 @@ public final class SessionManager implements SmartLifecycle {
     }
 
     private Setup submit(SessionCreateCommand command, boolean reuseCallId, String traceDestination, CallJournal journal) {
+        if (command.modelSampleRate() != 8000 && command.modelSampleRate() != 16000) {
+            throw new IllegalArgumentException("model_sample_rate 只支持 8000 或 16000");
+        }
         String id = command.sessionId() == null || command.sessionId().isBlank()
                 ? UUID.randomUUID().toString()
                 : validatedSessionId(command.sessionId());
@@ -195,6 +274,7 @@ public final class SessionManager implements SmartLifecycle {
             Setup existing = callIndex.get(callId);
             if (existing != null) {
                 if (reuseCallId && existing.stage != Stage.CANCELLED && existing.stage != Stage.CLOSING) {
+                    if (!existing.matchesRetry(command)) throw new SessionConflictException();
                     return existing;
                 }
                 if (existing.stage == Stage.CANCELLED || existing.stage == Stage.CLOSING) {
@@ -204,9 +284,6 @@ public final class SessionManager implements SmartLifecycle {
             }
             if (sessions.containsKey(id)) {
                 throw new IllegalStateException("session id 已存在: " + id);
-            }
-            if (command.modelSampleRate() != 8000 && command.modelSampleRate() != 16000) {
-                throw new IllegalArgumentException("model_sample_rate 只支持 8000 或 16000");
             }
             // 在同一把登记锁下保留模型席位，直到旧后端清理完毕。
             if (direct != null && direct.usesAtd(command.calledNumber())
@@ -220,7 +297,7 @@ public final class SessionManager implements SmartLifecycle {
             if (sessions.size() >= maximumSessions) {
                 throw unavailable("cleanup_capacity");
             }
-            Setup entry = new Setup(id, callId, command, traceDestination, journal);
+            Setup entry = new Setup(id, callId, command, traceDestination, journal, reuseCallId);
             entry.timing.mark("sip.setup.enqueued", 0);
             if (entry.holdsMediaSlot) mediaSlots.incrementAndGet();
             sessions.put(id, entry);
@@ -263,6 +340,15 @@ public final class SessionManager implements SmartLifecycle {
 
     private GatewaySession build(Setup entry) {
         var command = entry.command;
+        String channel = command.webSocket()!=null ? "ws" : command.webRtc()!=null ? "webrtc" : "udp";
+        var leg = entry.callId.isBlank()?CallTrace.Leg.OFF:tracing.attach(entry.callId,
+                entry.journal.enabled()?entry.journal.id():"",channel,entry.id);
+        entry.released.whenComplete((ignored,failure)->leg.release(failure==null));
+        var policy=command.mediaPolicy()!=null?command.mediaPolicy():mediaPolicy(command.calledNumber(),channel);
+        if (policy!=null) {
+            if (command.webSocket()!=null) command.webSocket().configure(policy.frames(),policy.effective().frontend());
+            leg.event("buffer","selected","",Map.of("policy",policy));
+        }
         int queueFrames = Math.max(1, properties.agent().maxBufferedMilliseconds() / 20);
         long opening = System.nanoTime();
         MediaSessionPort media;
@@ -274,7 +360,8 @@ public final class SessionManager implements SmartLifecycle {
                     command.webRtc(), command.webRtc() != null && command.recordPeer(),
                     command.pairing() == null ? MediaSessionSpec.RecordingLeg.SINGLE :
                             command.pairing().startsWith("s-") ? MediaSessionSpec.RecordingLeg.STANDBY :
-                                    MediaSessionSpec.RecordingLeg.PRIMARY));
+                                    MediaSessionSpec.RecordingLeg.PRIMARY,policy==null?null:policy.requested(),
+                    policy==null?null:policy.effective()));
             mediaOpened = true;
         } catch (MediaTransportUnavailableException error) {
             throw unavailable("media_udp_unavailable");
@@ -294,7 +381,8 @@ public final class SessionManager implements SmartLifecycle {
                     command.modelSampleRate(), properties.agent().maxBufferedMilliseconds() * 16,
                     media, pipeline, command.translationLanguages(), command.calledNumber(),
                     staleGenerationDrops, outboundQueueDrops, entry.timing, command.uplinkDenoise(),
-                    activeCall == null ? null : activeCall.endpoint(entry.id, command), entry.journal);
+                    activeCall == null ? null : activeCall.endpoint(entry.id, command), entry.journal)
+                    .observe(leg,!leg.protectedCall() && command.pairing()==null && command.calledNumber()!=null && !entry.id.startsWith("probe-"));
         } catch (RuntimeException | Error error) {
             synchronized (registrationLock) {
                 entry.stage = Stage.CLOSING;
@@ -388,6 +476,7 @@ public final class SessionManager implements SmartLifecycle {
         var mediaPhase = new CompletableFuture<Void>();
         long start = observeCleanup("media", mediaPhase);
         mediaCleanupPool.execute(() -> {
+            boolean reserved = entry.holdsMediaSlot;
             Throwable mediaFailure = runClose(closeMedia);
             if (mediaFailure == null) {
                 synchronized (registrationLock) {
@@ -397,6 +486,7 @@ public final class SessionManager implements SmartLifecycle {
                     closed.increment();
                 }
             }
+            if (session != null && reserved) session.mediaCleanupFinished(mediaFailure == null);
             mediaPhase.complete(null);
             record("cleanup", start);
             entry.timing.elapsed("cleanup.media", 0, start, mediaFailure == null);
@@ -406,7 +496,7 @@ public final class SessionManager implements SmartLifecycle {
                 return;
             }
             // Callback termination never waits on a shared cleanup worker.
-            CompletableFuture<Void> callbacks = session.callbacksStopped().toCompletableFuture();
+            CompletableFuture<Void> callbacks = callbackCompletion(session);
             long callbacksStart = observeCleanup("callbacks", callbacks);
             callbacks.whenComplete((ignored, callbackFailure) -> {
                 record("cleanup_callbacks", callbacksStart);
@@ -429,6 +519,15 @@ public final class SessionManager implements SmartLifecycle {
                 });
             });
         });
+    }
+
+    private static CompletableFuture<Void> callbackCompletion(GatewaySession session) {
+        try {
+            return session.callbacksStopped().toCompletableFuture();
+        } catch (RuntimeException | Error unavailable) {
+            // 注册回调本身也可能失败，后续业务清理和配额结算仍需执行。
+            return CompletableFuture.failedFuture(unavailable);
+        }
     }
 
     private long observeCleanup(String phase, CompletableFuture<Void> completion) {
@@ -602,9 +701,15 @@ public final class SessionManager implements SmartLifecycle {
             running = false;
             pending = List.copyOf(sessions.values());
         }
-        pending.forEach(entry -> cancel(entry, "shutting_down", false));
-        deadlines.shutdown();
-        setupPool.shutdown();
+        var cleanup = new CleanupAccumulator();
+        for (var entry : pending) cleanup.attempt(() -> cancel(entry, "shutting_down", false));
+        cleanup.attempt(deadlines::shutdown);
+        cleanup.attempt(setupPool::shutdown);
+        if (probe != null) cleanup.attempt(probe::close);
+        else if (probeFailure != null) cleanup.attempt(() -> {
+            if (probeFailure instanceof Error fatal) throw fatal;
+            throw (RuntimeException) probeFailure;
+        });
         long shutdownDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SHUTDOWN_TIMEOUT_SECONDS);
         try {
             boolean drained = setupPool.awaitTermination(SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -615,8 +720,9 @@ public final class SessionManager implements SmartLifecycle {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } finally {
-            timing.close();
+            cleanup.attempt(timing::close);
         }
+        cleanup.rethrowIfFailed();
     }
 
     private static boolean awaitPool(ThreadPoolExecutor pool, long deadline) throws InterruptedException {
@@ -627,6 +733,7 @@ public final class SessionManager implements SmartLifecycle {
         private final String id;
         private final String callId;
         private final SessionCreateCommand command;
+        private final boolean reusable;
         private final CallJournal journal;
         private final VoiceTrace.Call timing;
         private final long submitted = System.nanoTime();
@@ -640,7 +747,9 @@ public final class SessionManager implements SmartLifecycle {
         private boolean holdsMediaSlot;
         private volatile GatewaySession session;
 
-        private Setup(String id, String callId, SessionCreateCommand command, String destination, CallJournal journal) {
+        private Setup(String id, String callId, SessionCreateCommand command, String destination,
+                CallJournal journal, boolean reusable) {
+            this.reusable = reusable;
             this.id = id;
             this.callId = callId;
             this.command = command;
@@ -648,6 +757,17 @@ public final class SessionManager implements SmartLifecycle {
             this.journal = journal;
             String route = destination != null && destination.matches("99[0-9]{2}") ? destination : "default";
             timing = SessionManager.this.timing.call(id, route);
+        }
+
+        // REST 的 SDP 由规范化后的远端、编码和 telephone-event 生成。SIP 重传由信令层处理。
+        private boolean matchesRetry(SessionCreateCommand retry) {
+            return reusable && (retry.sessionId() == null || retry.sessionId().isBlank() || retry.sessionId().equals(id))
+                    && command.codec() == retry.codec() && command.modelSampleRate() == retry.modelSampleRate()
+                    && Objects.equals(command.remoteRtpAddress(), retry.remoteRtpAddress())
+                    && Objects.equals(command.remoteSdp(), retry.remoteSdp())
+                    && Objects.equals(command.calledNumber(), retry.calledNumber())
+                    && Objects.equals(command.translationLanguages(), retry.translationLanguages())
+                    && command.uplinkDenoise() == retry.uplinkDenoise();
         }
 
         public VoiceTrace.Call timing() {

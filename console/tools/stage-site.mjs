@@ -19,10 +19,14 @@ for(const p of [folder,admin,config])outside(p)
 assert(lstatSync(admin).isFile(),'状态必须是本机受管电话状态文件')
 mkdirSync(folder,{recursive:true,mode:0o700})
 assert(lstatSync(folder).isDirectory()&&realpathSync(folder)===folder)
-const dirs=['app','domain','history','trace','styles','player','guides','dial','playbooks']
+const dirs=JSON.parse(readFileSync(join(ui,'tools','site-files.json'),'utf8'))
+assert(Array.isArray(dirs)&&dirs.length>0&&new Set(dirs).size===dirs.length)
+assert(dirs.every(name=>/^[a-z][a-z-]+$/.test(name)&&!['tests','tools','archive','node_modules'].includes(name)))
+assert(lstatSync(join(ui,'index.html')).isFile())
 for(const name of readdirSync(folder))assert([...dirs,'index.html','archive'].includes(name),'目标必须为专用站点目录')
 const sources=[]
 for(const dir of dirs){
+ assert(lstatSync(join(ui,dir)).isDirectory())
  const dest=join(folder,dir)
  mkdirSync(dest,{recursive:true,mode:0o700})
  assert(lstatSync(dest).isDirectory())

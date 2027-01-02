@@ -64,6 +64,28 @@ location /voice-center/ {
         proxy_pass http://127.0.0.1:19792/v1/playbooks/$book_op;
     }
 
+    # 只开放本机固定的呼控和策略接口，不代理直连管理或任意号码拨号。
+    location ~ "^/voice-center/api/operations/(?<voice_op>workspace|trace|command|policy|rtc)$" {
+        if ($host !~ "^(127\.0\.0\.1|localhost)$") { return 403; }
+        if ($http_x_voice_console != 1) { return 403; }
+        if ($request_method !~ ^(GET|POST)$) { return 405; }
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        limit_except GET POST { deny all; }
+        access_log off;
+        client_max_body_size 8k;
+        proxy_set_header Host 127.0.0.1:19792;
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header Forwarded "";
+        proxy_connect_timeout 1s;
+        proxy_read_timeout 6s;
+        proxy_pass http://127.0.0.1:19792/v1/operations/$voice_op$is_args$args;
+    }
+
     location = /voice-center/seat.json {
         if ($host !~ "^(127\.0\.0\.1|localhost)$") { return 403; }
         if ($http_x_voice_console != 1) { return 403; }

@@ -6,6 +6,10 @@
 
 [整体架构](#整体架构) · [多路并行调用链](#多路并行调用链) · [核心功能](#核心功能) · [部署方式](#部署方式) · [交互预览](#交互预览) · [下载版本](https://github.com/lovezhl456-sys/mjsip-media-gateway/releases/latest)
 
+**第一次接通**　准备 JDK 21、Maven 3.9、Python 3.12、Git、Bash 和 tar。在独立检出目录运行 `PYTHON=python3.12 ./scripts/first-call`，自动准备公开依赖、验证基础程序并接通临时 9901。已有匹配 JAR 时只需 `./scripts/quickstart`。回环端自动识别两段测试音，脚本完成后释放通话。无需模型账号或日常电话。
+
+[快速上手与排错](docs/guides/quickstart.md) · [接入语音后端](docs/guides/provider.md) · [HTTP 与 WebSocket 接口](docs/reference/api.md) · [行为合同](CONTRACT.md) · [质量检查](docs/verification/quality.md) · [版本与贡献者](CHANGELOG.md)
+
 ## 整体架构
 
 下图以 **SIP 电话拨打 9989** 为例。MjSIP 处理接听和挂断，RestComm Media Core 收发音频。模型返回识别稿、判断或声音，Java 决定哪个回答可以播、何时停止，以及哪些已发分句进入下一轮对话。
@@ -13,7 +17,7 @@
 ![整体架构。SIP 终端或 FreeSWITCH 接入 Java 中控，中控调用本机语音服务和文字模型，独立读写 MySQL 并向控制台提供诊断事件。](docs/architecture/gateway-overview.svg)
 
 - **浏览器拨测**走独立的 `voice-test.v1` 接口。一条 WebSocket 用文本帧传 SIP、二进制帧传完整 RTP 包。接通后与原生 SIP 共用接听席位、话轮控制和诊断，无需 FreeSWITCH。
-- **电话侧**按 20 ms 一帧收发 G.711 音频。下行播放期间，上行仍持续收音。
+- **电话侧**可接收 10、20、30 或 40 ms 的 G.711 包，内部处理与下行均为 20 ms。上行收音与下行播放并行。
 - **模型侧**在本机执行语音识别、判轮和合成。此路径调用外部文字模型时，只提供所需文字与上下文。端到端实时语音模式有独立的数据路径。
 - **回执侧**区分“已生成”“已发出”和“对端听到了”。完整发出的分句才进入助手历史，接听端的实际听感还要用接收侧证据确认。
 
@@ -42,6 +46,8 @@ WebRTC VAD 标记起声和停声。TEN Q4 默认关闭，在 `guard` 模式下�
 | 能力 | 可以做什么 | 接入与实现 |
 | --- | --- | --- |
 | 电话接入 | 从 SIP 终端或 FreeSWITCH 接听来电，协商 PCMA / PCMU，接收 DTMF 按键 | [拨号计划示例](examples/freeswitch/dialplan-speech-gateway.xml) |
+| 媒体处理 | 逐腿自适应抖动缓冲、丢包补偿、来电人声检测及回声处理，可选 Opus、G.722 与 G.729 | [播放与时钟](docs/architecture/playback.md) · [原生媒体构建](docs/deployment/optional-media.md) |
+| 通话控制 | 播放、暂停、静音、收号、转接和桥接。按通话腿核对信令、媒体状态与失败后的恢复结果 | [操作与故障定位](docs/operations.md) · [协议](CONTRACT.md) |
 | 网页通话 | 在语音中控打开「语音测试」，拨 9989 进行对话。启用剧本后也可拨 9988，使用语音或按键操作 | [网页拨测与协议](docs/deployment/voice-test.md) |
 | 业务剧本 | 用 9988 模拟查单、改约核对与转人工。编辑后可先模拟，再按分机发布或回退。已接通的电话保留原版本 | [剧本工作台](docs/playbooks.md) |
 | 语音与业务接入 | 由应用直接收发 PCM，接已有 ASR / TTS 和业务接口，或走双向实时语音模型 | [媒体与业务接口](CONTRACT.md) |
@@ -93,7 +99,7 @@ bash ../voice-trace-sdk/build.sh "$MAVEN_REPO_LOCAL"
 
 生成的 JAR 位于 `target/mjsip-media-gateway-0.1.0-SNAPSHOT.jar`。脚本在临时目录为固定版本的 Media Core 应用补丁。即使关闭运行时追踪，编译仍需 Voice Trace SDK。已有依赖时见[离线构建与制品核验](docs/deployment/reproduce.md)。
 
-**第一次建议先跑本机回环。** 保持在同一终端，执行 `bash tests/media/run.sh`。脚本在备用端口启动网关和模拟语音服务，发起 SIP 呼叫、交换真实 RTP 包并检查下行和挂断回收。出现 `PASS` 且脚本正常退出，表示相应回环场景通过。测试使用合成音频，不需要 FreeSWITCH 或真实模型。
+**验证电话链路。** 保持在同一终端，执行 `bash tests/media/run.sh`。脚本在备用端口启动网关和模拟语音服务，发起 SIP 呼叫、交换真实 RTP 包并检查下行和挂断回收。出现 `PASS` 且脚本正常退出，表示相应回环场景通过。测试使用合成音频，不需要 FreeSWITCH 或真实模型。
 
 ### 基础网关
 
@@ -207,9 +213,9 @@ SPEECH_MODE=moss-realtime HTTP_PORT=8089 SIP_PORT=5071 RTP_MIN_PORT=40200 RTP_MA
 
 两腿使用同一种 G.711 编码时，可在该路由启用示例里的 `proxy_media=true`，并将网关设为 `RTP_IDLE_KEEPALIVE=true`。RTP 代理直接传递媒体包。SIP ACK 后，下行每空闲约 250 毫秒，网关发送一帧 20 毫秒静音，使代理在主叫挂断时及时退出媒体读取。该网关选项默认关闭。需要 FreeSWITCH 转码、录音或注入保持音乐时，使用正常媒体模式。
 
-当前为受信内网单路 IPv4 RTP/AVP，20 ms PCMU/PCMA，带外 DTMF 协商 `telephone-event`，RTCP 用 RTP+1。MjSIP 处理事务、应答重传、ACK、应答前 CANCEL 和 BYE。当前中途变更媒体的 re-INVITE 返回 488，保留已有对话。需要认证、TLS、SRTP、IPv6 或 NAT 时，按目标部署另接可信信令/媒体边界。
+受信内网使用单路 IPv4 RTP/AVP。PCMU/PCMA 可接收 10、20、30、40 ms，内部和下行固定 20 ms。带外 DTMF 协商 `telephone-event`，RTCP 用 RTP+1。MjSIP 处理事务、应答重传、ACK、应答前 CANCEL 和 BYE。对话内 re-INVITE 和 UPDATE 可变更登记的 RTP 端点、G.711 包长或媒体方向，沿用原编码和业务会话。见[媒体协商与回环自检](docs/architecture/transport.md)。需要认证、TLS、SRTP、IPv6 或 NAT 时，按目标部署另接可信信令/媒体边界。
 
-SIP 通话接通后，持续 `RTP_TIMEOUT_SECONDS`（默认 30 秒）未收到 RTP 包时，网关会结束通话并回收资源。携带静音音频的 RTP 包也算活动。对手工创建的 RTP 会话仍通过 REST 关闭。
+SIP 双向通话接通后，持续 `RTP_TIMEOUT_SECONDS`（默认 30 秒）未收到 RTP 包时，网关会结束通话并回收资源。携带静音音频的 RTP 包也算活动。对手工创建的 RTP 会话仍通过 REST 关闭。
 
 </details>
 

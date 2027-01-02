@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.policy;
 
+import com.remond.speechgateway.provider.atd.policy.language.Consultation;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
@@ -78,7 +79,7 @@ final class ReplyAuthorization {
         String s=LEAD.matcher(normalize(question)).replaceFirst("");
         if (PrivacyIntent.disclosed(prior,s)) return Reason.SECRET;
         s=CLARIFICATION.matcher(s).replaceFirst("");
-        boolean advice=BusinessIntent.advice(s);
+        boolean advice=Consultation.advice(s);
         if ("switch".equals(transition)) prior="";
         boolean shortQuery=!advice && !s.isBlank() && s.length()<=40 && SHORT_QUESTION.matcher(s).find();
         boolean reference=!advice && s.length()<=80 && (shortQuery || REFERENCE.matcher(s).find());

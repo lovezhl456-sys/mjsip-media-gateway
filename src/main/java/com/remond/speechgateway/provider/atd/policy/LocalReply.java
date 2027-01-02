@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.policy;
 
+import com.remond.speechgateway.provider.atd.policy.language.Consultation;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -112,7 +113,7 @@ final class LocalReply {
         // 只读回本通已确认的偏好。办理结果、许可、隐私等拦截优先。
         if (!prior.isEmpty() && !prior.equals(Safety.replacement(Safety.Reason.STOP,true))) return prior;
         if (action.equals("REPEAT_DETAIL") && prior.isEmpty() && task.booking()
-                && PreferenceEdit.keepsFieldDuringChange(question) && !BusinessIntent.advice(question))
+                && PreferenceEdit.keepsFieldDuringChange(question) && !Consultation.advice(question))
             return "请再说一下要改哪一项，具体改成什么？";
         var intent=action.equals("KEEP") ? PreferenceEdit.forField(question).kind() : PreferenceEdit.parse(question).kind();
         if (intent==PreferenceEdit.Kind.NONE || intent==PreferenceEdit.Kind.QUESTION) return prior;

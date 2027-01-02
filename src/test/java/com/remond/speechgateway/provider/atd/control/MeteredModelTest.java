@@ -109,9 +109,11 @@ class MeteredModelTest {
         int prepared, warmed, closed;
         boolean prepareError, warmError, measured;
         Runnable warming = () -> {};
+        Runnable closing = () -> {};
+        Runnable enabling = () -> {};
         Invocation next = new Invocation();
 
-        public void enableTiming() { measured=true; }
+        public void enableTiming() { measured=true; enabling.run(); }
 
         public Call prepare(List<Map<String,String>> messages) throws IOException {
             prepared++;
@@ -128,7 +130,7 @@ class MeteredModelTest {
             if (warmError) throw new IOException("private transport");
         }
 
-        public void close() { closed++; }
+        public void close() { closed++; closing.run(); }
     }
 
     private static final class Invocation implements LanguageModel.Call {
@@ -139,6 +141,7 @@ class MeteredModelTest {
         boolean measured;
         LanguageModel.TransportTiming transport;
         Runnable afterDelta = () -> {};
+        Runnable cancelling = () -> {};
         String firstDelta="先回答";
         LanguageModel.Tokens usage = new LanguageModel.Tokens(8, 4);
         LanguageModel.Finish reason = LanguageModel.Finish.STOP;
@@ -155,7 +158,7 @@ class MeteredModelTest {
             return reason;
         }
 
-        public void cancel() { cancelled = true; }
+        public void cancel() { cancelled = true; cancelling.run(); }
         public LanguageModel.TransportTiming transportTiming() { return transport; }
         public boolean mayHaveSent() { return executions > 0 && sent; }
         public LanguageModel.Tokens tokens() { return usage; }
@@ -390,6 +393,47 @@ class MeteredModelTest {
         assertEquals(0, pending.executions);
         assertEquals(List.of(Usage.unsent()), book.settled);
         assertFalse(model.warm());
+    }
+
+    @Test void cancellationFailureStillClosesProviderAndSettlesSentUsage() throws Exception {
+        open();
+        var reply = new Reply();
+        var pending = provider.next;
+        try (var pause = new Pause()) {
+            pending.afterDelta = pause;
+            pending.cancelling = () -> { throw new IllegalStateException("cancel"); };
+            provider.closing = () -> { throw new IllegalStateException("provider"); };
+            model.start(21, false, MESSAGES, reply);
+            pause.reached();
+            var failure = assertThrows(IllegalStateException.class, model::close);
+            assertEquals("cancel", failure.getMessage());
+            assertEquals(1, failure.getSuppressed().length);
+            assertEquals("provider", failure.getSuppressed()[0].getMessage());
+            model.close();
+            assertEquals(1, provider.closed);
+        }
+        assertTrue(book.settling.await(3, TimeUnit.SECONDS));
+        assertEquals(List.of(Usage.actual(8, 4)), book.settled);
+        assertFalse(reply.done());
+    }
+
+    @Test void closeWhileEnablingTimingDoesNotCloseModelTwice() throws Exception {
+        var worker = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        try (var pause = new Pause()) {
+            provider.enabling = () -> { worker.set(Thread.currentThread()); pause.run(); };
+            model.open(true, failure -> fail("closed session"));
+            pause.reached();
+            try (var callers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                var first = callers.submit(model::close);
+                var other = callers.submit(model::close);
+                first.get(2, TimeUnit.SECONDS);
+                other.get(2, TimeUnit.SECONDS);
+            }
+        }
+        worker.get().join(3000);
+        assertFalse(worker.get().isAlive());
+        assertEquals(1, provider.closed);
+        assertTrue(callbacks.isEmpty());
     }
 
     @Test void failedSettlementBlocksFurtherModelUseWithoutRetry() throws Exception {

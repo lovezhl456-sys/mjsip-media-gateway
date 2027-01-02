@@ -1,5 +1,7 @@
 package com.remond.speechgateway.media;
 
+import com.remond.speechgateway.media.engine.G711;
+
 import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
 import java.util.concurrent.TimeUnit;

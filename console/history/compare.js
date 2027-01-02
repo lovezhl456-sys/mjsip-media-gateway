@@ -52,12 +52,13 @@ function side(name,c,t,items){
 function rows(l,r){
  const part=(t,k)=>t.parts.find(p=>p.key===k)?.ms
  const metrics=[
-   ['停声至正文',t=>t.wait],['停声至承接语',t=>delta(t.ackAt,t.endAt)],
-   ...Object.entries(phaseName).map(([key,name])=>[name,t=>part(t,key)]),
-   ['打断后旧声延续',t=>t.oldTailMs]
+   {label:'停声至正文',read:t=>t.wait},
+   {label:'停声至承接语',read:t=>delta(t.ackAt,t.endAt)},
+   ...Object.entries(phaseName).map(([key,label])=>({label,read:t=>part(t,key)})),
+   {label:'打断后旧声延续',read:t=>t.oldTailMs}
  ]
- return metrics.map(([label,fn])=>{
-   const a=fn(l),b=fn(r)
+ return metrics.map(({label,read})=>{
+   const a=read(l),b=read(r)
    if(!num(a)&&!num(b))return ''
    const comparable=l.measure===r.measure||['打断后旧声延续','停声至承接语'].includes(label)
    return `<div class="diff-row"><span>${label}</span><span>${timeLabel(a)}</span><span>${timeLabel(b)}</span>${difference(a,comparable?b:null)}</div>`

@@ -64,7 +64,7 @@ def verify(root: Path, reference: dict, full: bool):
             if installed.version != version:
                 errors.append(f"版本不符 {package}，参考 {version}")
             for path, (size, checksum) in reference["package_files"].get(package, {}).items():
-                check(Path(installed.locate_file("")), path, size, checksum)
+                check(Path(str(installed.locate_file(""))), path, size, checksum)
         except (metadata.PackageNotFoundError, OSError, ValueError):
             errors.append(f"缺少或无法读取 {package}，参考 {version}")
     for name, checksum in reference["python_files"].items():

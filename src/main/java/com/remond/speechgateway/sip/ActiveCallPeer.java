@@ -1,5 +1,7 @@
 package com.remond.speechgateway.sip;
 
+import com.remond.speechgateway.diagnostics.signal.CallTrace;
+
 import com.remond.speechgateway.domain.Codec;
 import com.remond.speechgateway.domain.SpeechStatus;
 import com.remond.speechgateway.domain.TranslationLanguages;
@@ -24,6 +26,7 @@ final class ActiveCallPeer implements SpeechBackend {
     private final BusinessEpoch business;
     private volatile SpeechStatus status = SpeechStatus.CONNECTING;
     private volatile PeerAudio audio;
+    private final CallTrace.Leg trace;
     private volatile String failure = "active_call_offline";
 
     ActiveCallPeer(int port, String route, String probe, TranslationLanguages languages, boolean record, Output out, ManagedPeer managed, String pairing, boolean guarded) {
@@ -32,6 +35,13 @@ final class ActiveCallPeer implements SpeechBackend {
 
     ActiveCallPeer(int port, String route, String probe, TranslationLanguages languages, boolean record, Output out,
                    ManagedPeer managed, String pairing, boolean guarded, BusinessEpoch business) {
+        this(port,route,probe,languages,record,out,managed,pairing,guarded,business,CallTrace.Leg.OFF);
+    }
+
+    ActiveCallPeer(int port,String route,String probe,TranslationLanguages languages,boolean record,Output out,
+                   ManagedPeer managed,String pairing,boolean guarded,BusinessEpoch business,
+                   CallTrace.Leg trace) {
+        this.trace=trace;
         this.business=business;
         this.guarded = guarded;
         downlinkId = "9989".equals(route) && pairing != null ? probe : null;
@@ -57,7 +67,7 @@ final class ActiveCallPeer implements SpeechBackend {
         try {
             long revision = business!=null ? business.initial() : managed == null ? 1 : managed.revision();
             if (business!=null && (revision==0 || business.lost())) return;
-            PeerHandoff.Binding recovered = null;
+            PeerBinding recovered = null;
             if (pair != null && pair.standby()) {
                 var first = pair.read();
                 if (first.revision() != revision) return;
@@ -120,7 +130,7 @@ final class ActiveCallPeer implements SpeechBackend {
         return business!=null ? business.lost() : managed != null && managed.revision() != revision;
     }
 
-    private void call(int port, String route, String extra, Output out, long revision, boolean resuming, PeerHandoff.Binding recovered, StandbyAudio warm) {
+    private void call(int port, String route, String extra, Output out, long revision, boolean resuming, PeerBinding recovered, StandbyAudio warm) {
         failure = "active_call_offline";
         try (var sockets = PeerSockets.open(out,generation,pair,recovered,closing)) {
             var sip = sockets.sip();
@@ -128,6 +138,11 @@ final class ActiveCallPeer implements SpeechBackend {
             sip.connect(new InetSocketAddress("127.0.0.1", port));
             sip.setSoTimeout(60);
             var dialog = new LoopbackDialog(sip, route, port, recovered);
+            String attempt=java.util.UUID.randomUUID().toString();
+            dialog.trace=trace.attempt(attempt);
+            dialog.trace.bind(dialog.call,"peer");
+            dialog.trace.event("peer",recovered!=null?"takeover":resuming?"redial":"dial",attempt,
+                    java.util.Map.of("revision",revision));
             if (recovered == null) {
                 var local = new SdpMediaOfferBuilder.RemoteRtp("127.0.0.1", media.port());
                 var result = dialog.invite(SdpMediaOfferBuilder.build(local, Codec.PCMU, 101), extra,

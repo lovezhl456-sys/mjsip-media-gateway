@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# 首次使用时从公开源码构建依赖。已有完整工程依赖时直接运行 scripts/quickstart。
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+source scripts/toolchain.sh
+if (( $# )); then echo '首次构建无需参数。指定已有 JAR 请使用 scripts/quickstart --jar 路径。' >&2; exit 2; fi
+for tool in git tar javac jar mvn "${PYTHON:-python3}"; do
+  command -v "$tool" >/dev/null || { echo "未找到 $tool，请按 docs/deployment/reproduce.md 准备工具" >&2; exit 2; }
+done
+"${PYTHON:-python3}" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else "需要 Python 3.10 或更高版本")'
+export MAVEN_REPO_LOCAL="${MAVEN_REPO_LOCAL:-$root/.m2/repository}"
+mkdir -p "$MAVEN_REPO_LOCAL"
+MAVEN_REPO_LOCAL="$(cd "$MAVEN_REPO_LOCAL" && pwd -P)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/voice-first-call.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+
+checkout() {
+  local dir="$work/$1" origin="$2" revision="$3"
+  git init --quiet "$dir"
+  git -C "$dir" remote add origin "$origin"
+  git -C "$dir" fetch --quiet --depth 1 origin "$revision"
+  git -C "$dir" checkout --quiet --detach FETCH_HEAD
+  [[ "$(git -C "$dir" rev-parse HEAD)" == "$revision" ]]
+}
+
+echo '[1/5] 安装 Voice Trace SDK 0.1.2 到当前构建仓库'
+checkout trace https://github.com/lovezhl456-sys/voice-trace-sdk.git 12e0cf4741abd58eff9984d96b0ae69123888d04
+bash "$work/trace/build.sh" "$MAVEN_REPO_LOCAL"
+echo '[2/5] 安装 MjSIP'
+./scripts/bootstrap-mjsip.sh
+echo '[3/5] 应用媒体补丁并编译 Media Core'
+checkout media-core https://github.com/RestComm/media-core.git 07b8703343708599f60af66bae62aded77ee81b5
+MEDIA_CORE_SOURCE="$work/media-core" ./scripts/bootstrap-media-core.sh
+echo '[4/5] 验证网关和两个独立组件'
+./scripts/mvnw verify
+java scripts/CheckGatewayBuild.java
+echo '[5/5] 启动临时分机并检查双向音频'
+./scripts/quickstart

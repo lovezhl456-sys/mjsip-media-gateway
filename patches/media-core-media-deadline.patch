@@ -10,7 +10,7 @@
  import java.util.ArrayList;
  import java.util.List;
  import java.util.concurrent.LinkedBlockingQueue;
-@@ -262,6 +265,14 @@
+@@ -262,6 +265,23 @@
              }
  
              void coordinate() {
@@ -21,18 +21,28 @@
 +                }
 +            }
 +
++            // 只约束过快的媒体补跑。保留原截止时间序列，不让一次延迟永久推后后续周期。
++            private long mediaDeadline(long planned, long began) {
++                long now = clock.getTime();
++                long spacing = MEDIA_CYCLE_NANOS / 2 - (now - began);
++                // 输出通过独立线程交回。即使本轮工作已超时，也要留出交接时间。
++                long handoff = TimeUnit.MILLISECONDS.toNanos(2);
++                return now + Math.max(planned - now, Math.max(spacing, handoff));
++            }
++
 +            void coordinate(Selector timer) throws IOException {
                  long period = urgent ? CRITICAL_CYCLE_NANOS : MEDIA_CYCLE_NANOS;
                  long nextCycle = clock.getTime();
                  while (running) {
-@@ -287,8 +298,10 @@
+@@ -287,8 +307,11 @@
                      }
  
                      nextCycle += period;
 -                    while (running && nextCycle > clock.getTime()) {
 -                        LockSupport.parkNanos(nextCycle - clock.getTime());
++                    long deadline = urgent ? nextCycle : mediaDeadline(nextCycle, began);
 +                    long remaining;
-+                    while (running && (remaining = nextCycle - clock.getTime()) > 0) {
++                    while (running && (remaining = deadline - clock.getTime()) > 0) {
 +                        // Rounding up avoids Selector.select(0), which has no timeout.
 +                        timer.select(1 + TimeUnit.NANOSECONDS.toMillis(remaining - 1));
                          // A live scheduler does not use interrupt as a wake-up signal.

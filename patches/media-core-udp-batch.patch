@@ -1,0 +1,59 @@
+diff --git a/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java b/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
+--- a/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
++++ b/network/src/main/java/org/restcomm/media/core/network/deprecated/channel/MultiplexedChannel.java
+@@ -178,9 +178,17 @@
+     }
+ 	
+ 	@Override
+-	public void receive() throws IOException {
++	public synchronized void receive() throws IOException {
+ 		final DatagramChannel transport = dataChannel;
+ 		if (!current(transport)) return;
++		// 一次就绪最多服务六包。轮询线程偶发晚醒时允许追赶，同时让其他会话有机会执行。
++		int budget = transport.isBlocking() ? 1 : 6;
++		do {
++			receiveOne(transport);
++		} while (--budget > 0 && receiveBuffer.position() > 0 && current(transport) && !hasPendingData());
++	}
++
++	private void receiveOne(final DatagramChannel transport) throws IOException {
+ 		// Get buffer ready to read new data
+ 		this.receiveBuffer.clear();
+ 
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/MediaChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/MediaChannel.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/MediaChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/MediaChannel.java
+@@ -338,6 +338,11 @@
+ 	 * 
+ 	 * @return Returns true if the channel is available. Returns false otherwise.
+ 	 */
++	public boolean connectedTo(String host, int port) {
++		return host.equals(rtpChannel.getRemoteHost()) && rtpChannel.getRemotePort() == port
++				&& (rtcpMux || (host.equals(rtcpChannel.getRemoteHost()) && rtcpChannel.getRemotePort() == port + 1));
++	}
++
+ 	public boolean isAvailable() {
+ 		boolean available = this.rtpChannel.isAvailable();
+ 		if (!this.rtcpMux) {
+@@ -483,7 +488,9 @@
+ 	 *            The address of the remote peer
+ 	 */
+ 	public void connectRtp(SocketAddress address) {
+-		this.rtpChannel.setRemotePeer(address);
++		synchronized (this.rtpChannel) {
++			this.rtpChannel.setRemotePeer(address);
++		}
+ 		
+ 		if(logger.isDebugEnabled()) {
+ 			logger.debug(this.mediaType + " RTP channel " + this.ssrc + " connected to remote peer " + address.toString());
+@@ -539,7 +546,9 @@
+ 	 *            The address of the remote peer
+ 	 */
+ 	public void connectRtcp(SocketAddress remoteAddress) {
+-		this.rtcpChannel.setRemotePeer(remoteAddress);
++		synchronized (this.rtcpChannel) {
++			this.rtcpChannel.setRemotePeer(remoteAddress);
++		}
+ 		
+ 		if(logger.isDebugEnabled()) {
+ 			logger.debug(this.mediaType + " RTCP channel " + this.ssrc + " has connected to remote peer " + remoteAddress.toString());

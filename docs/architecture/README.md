@@ -1,5 +1,7 @@
 # 一通电话如何在 Java 和 Fish ATD 之间流转
 
+从[号码选择与事件处理](java-control.md#从号码到媒体回执)开始阅读。装配入口是 `BackendRouter`，话轮命令和发送回执继续由原单通队列处理。外部观察者各自使用有界队列，不改变图中模型和媒体的主路径。
+
 [文档目录](../README.md) · [离线横版图](java-atd.html) · [消息协议](../atd-cascade.md) · [部署拓扑](../deployment/README.md) · [接通、重问与结束](atd-failures.md)
 
 **Java 统一持有通话和播放权。** 接入层知道对方是谁、该往哪里发声音。会话层知道当前是谁在说、哪一句可以播。模型层只返回判断、文字或合成音频。一个模型请求失败时，通话仍有独立的生命周期。
@@ -7,6 +9,18 @@
 Java 在允许请求模型前，先检查本通配置与可用余额。普通回答进入独立文字组件。明确的受保护回答在 Java 内生成，直接进入同一分句授权和合成队列。临时故障允许原通重问，无法恢复时由独立提示接管播放，见[故障状态图](atd-failures.md)。
 
 图中按职责画出模型调用。选用[统一网关工作流](../atd-cascade.md#统一网关工作流)时，声音、判轮和文字分别从同一回环端口进入。SIP/RTP、数据库和播放决策保持独立。日常 GPT 和评测 GPT 分别登记，网关统一执行语音日额度，原始语音不送给文字模型。检测器只给出标签与概率，Java 根据采样时钟生成话轮事件。Java 体验组合同时启用[识别和检测两条判轮路径](java-control.md#识别与判轮并行)。检测器不可用时，Java 继续接收语音、复核转写、识别续说和打断。下图通向 Fish ATD 的两条连线仅在启用检测器时存在。
+
+## 呼控与媒体归属
+
+[通话控制](../operations.md)在建腿时固定缓冲下限、编码偏好和声学策略。按腿自适应时，实际目标可以随网络变化。CallDesk 校验命令和两侧版本，GatewaySession 管理当前媒体代次，CallControl 负责坐席尝试。信令采集和实际发包回执汇入 TraceHub，历史保存只在后台进行。人工接管使剧本旧计时与核对失效，返回后重新提示。
+
+[SessionCreateCommand](../../src/main/java/com/remond/speechgateway/service/SessionCreateCommand.java)按手工、SIP、网页直拨和 WebRTC 分别构造输入。[OutputRoute](../../src/main/java/com/remond/speechgateway/service/OutputRoute.java)在本腿代次锁中决定发送权。原服务、提示和桥接对端互斥，输出静音或结束时全部拒绝。[SessionDownlink](../../src/main/java/com/remond/speechgateway/service/SessionDownlink.java)只处理已准入的语音帧、各自的重采样缓存和回执，媒体时钟仍归媒体端口。换代后旧帧无权重新排队。
+
+[TurnFeatures](../../src/main/java/com/remond/speechgateway/provider/atd/TurnFeatures.java)在通话开始时确定判轮、播放和语音通道配置。ATD 单通循环按时隙处理开轮、提前准备、结束确认和漏事件恢复。播放回执先匹配当前回答，再由 [PlaybackEvidence](../../src/main/java/com/remond/speechgateway/provider/atd/PlaybackEvidence.java)分别记录首帧、非静音、有效正文与已发完整分句。确认剧本送达还要匹配批准的完整文字和最终状态。
+
+### 一条接收腿的音频
+
+[PacketEngine](../../src/main/java/com/remond/speechgateway/media/engine/PacketEngine.java) 在解码前按 SSRC 和 RTP 时间戳排包，按 Media Core 的 20 ms 节拍交付。真实原包与补偿、纠错、静音保留来源。单源宽带副本与窄带帧共用一份代次和回执。人工桥接直接交给另一腿，主叫回到语音流程后才继续识别。挂断释放缓冲、编解码器、回声和增益状态。G.711 入站可按实际包长拆分和拼接。换端与保持沿用原路由，方向切换时撤销旧代次。详见[音频处理](playback.md)和[接收时钟与协议](transport.md)。
 
 ## 可选的业务剧本
 
@@ -81,7 +95,7 @@ Java 先用原始来电判断权限和业务限制，再按当前话题整理生
 | 模式 | 信令和媒体走向 | 由谁负责 |
 |---|---|---|
 | 既有交换机接入 | 来电 → FreeSWITCH → Java SIP/UDP 与 RTP | 上游保持原拨号和接入策略，Java 接管送到本路由的媒体与语音业务 |
-| SIP 直连 | 电话终端 → `SipUdpServer` → `SessionManager` | MjSIP 处理事务与对话，Media Core 管理端口、G.711、RTP/RTCP、DTMF 与调度 |
+| SIP 直连 | 电话终端 → `SipUdpServer` → `SessionManager` | MjSIP 处理事务与对话，Media Core 管理端口、协商格式、RTP/RTCP、DTMF 与调度 |
 | [网页语音测试](../deployment/voice-test.md) | 8080 → `VoiceTestSocket` → `SessionManager` | 独立 `voice-test-ws` 处理同一连接上的 SIP 和完整 RTP，`WsRtpMediaSession` 负责 PCM、播放代次与回执。仅与原生 9989 共享席位和会话层，不分配 UDP 端口 |
 | 浏览器直连 | SIP.js → `BrowserSip`，音频另走 WebRTC | Java 处理 SIP over WebSocket、ICE Lite、DTLS-SRTP，媒体仍进入同一个会话管理器 |
 | 双接入和独立业务 | 两条浏览器连接 → 两个接入 → 一条业务内线 | 活动接入向业务发送上行。业务只处理一份用户语音。接入冗余不复制模型状态 |

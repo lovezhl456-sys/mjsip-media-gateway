@@ -1,3 +1,4 @@
+import {callStatus,playbackMessage} from './messages.js'
 import {PhoneDialog} from './sip.js'
 import {RtpReceiver,RtpSender} from './rtp.js'
 
@@ -24,13 +25,14 @@ function timeout(ms,message){
  clearTimeout(deadline)
  deadline=setTimeout(()=>finish(message,!ending),ms)
 }
-function status(event){
+function status(message){
+ const at=now()
+ const event=callStatus(message,at-started)
  if(event.type==='end'){finish(event.message,event.error);return}
- if(event.type!=='connected')return
  clearTimeout(deadline)
- connected=now()
+ connected=at
  tx=new RtpSender(event.pt);rx=new RtpReceiver(event.pt)
- post({...event,setup:Math.round(connected-started)})
+ post(event)
  channel.postMessage({type:'start'})
  statsTimer=setInterval(()=>{
    report()
@@ -60,8 +62,8 @@ function inbound({data}){
  try{
    if(typeof data==='string'){
      if(!data.startsWith('{')){phone.receive(data);return}
-     const event=JSON.parse(data)
-     if(event.type!=='clear'||!Number.isSafeInteger(event.generation))throw Error('播放控制无效')
+     const event=playbackMessage(JSON.parse(data))
+     if(event.type==='buffer'){channel.postMessage(event);return}
      if(event.generation>generation){
        generation=event.generation
        channel.postMessage({type:'clear',generation})

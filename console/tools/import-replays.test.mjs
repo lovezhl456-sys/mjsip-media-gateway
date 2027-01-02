@@ -44,7 +44,7 @@ test('网关 499 不计入已结算，每通不能分摊全日费用', () => {
 });
 
 const source = process.env.ATD_REPLAY_SOURCE;
-test('核对整批合成实拨、未收到正文、误接附和、改口、截断和匹配边界', { skip: !source }, () => {
+if (source) test('[归档] 核对整批合成实拨、未收到正文、误接附和、改口、截断和匹配边界', () => {
   const { archive, audio } = assemble(source);
   const { calls, summary } = archive;
   assert.equal(calls.length, 46);

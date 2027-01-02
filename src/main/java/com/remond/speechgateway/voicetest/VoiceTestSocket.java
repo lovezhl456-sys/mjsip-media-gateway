@@ -2,7 +2,7 @@ package com.remond.speechgateway.voicetest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.remond.speechgateway.config.GatewayProperties;
-import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import com.remond.speechgateway.service.SessionManager;
 import com.remond.speechgateway.sip.TelephoneSeat;
 import com.remond.voicetest.MediaOffer;
@@ -47,6 +47,7 @@ public final class VoiceTestSocket extends AbstractWebSocketHandler implements W
     }
 
     @Override public List<String> getSubProtocols() { return List.of(MediaOffer.PROTOCOL); }
+    /** 网页语音拨测，使用 voice-test.v1 子协议。在同一连接中传输信令和 G.711 音频。 */
     @Override public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(this, "/v1/voice-test/ws")
                 .setAllowedOrigins(origins.toArray(String[]::new))

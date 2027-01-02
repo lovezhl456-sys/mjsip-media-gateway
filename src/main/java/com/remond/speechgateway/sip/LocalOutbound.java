@@ -1,7 +1,9 @@
 package com.remond.speechgateway.sip;
 
+import com.remond.speechgateway.diagnostics.signal.CallTrace;
+
 import com.remond.speechgateway.config.GatewayProperties;
-import com.remond.speechgateway.config.SipRoutingProperties;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import com.remond.speechgateway.domain.SpeechStatus;
 import com.remond.speechgateway.service.GatewaySession;
 import com.remond.speechgateway.service.SessionManager;
@@ -32,12 +34,19 @@ public final class LocalOutbound {
 
     public String run(String number, String route, BooleanSupplier cancelled, Consumer<GatewaySession> connected)
             throws Exception {
+        return run(number,route,cancelled,connected,CallTrace.Leg.OFF);
+    }
+
+    public String run(String number,String route,BooleanSupplier cancelled,Consumer<GatewaySession> connected,
+            CallTrace.Leg trace) throws Exception {
         int port = directory.port(number);
         if (port < 0 || cancelled.getAsBoolean()) return "offline";
         try (var socket = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0))) {
             socket.connect(new InetSocketAddress("127.0.0.1", port));
             socket.setSoTimeout(80);
             var leg = new Leg(socket, number, port);
+            leg.trace=trace;
+            trace.bind(leg.call,"udp");
             return leg.dial(route, cancelled, connected);
         }
     }
@@ -73,7 +82,7 @@ public final class LocalOutbound {
                 int timeout = config.rtpTimeoutSeconds() == null
                         ? properties.media().rtpTimeoutSeconds() : config.rtpTimeoutSeconds();
                 long packets = 0, mediaAt = now();
-                while (!cancelled.getAsBoolean() && s.isActive()) {
+                while (!cancelled.getAsBoolean() && s.isActive() && !s.hangupRequested()) {
                     if (s.speechStatus().state() == SpeechStatus.State.UNAVAILABLE) return "backend_failed";
                     if (packets != s.receivedRtpPackets()) {
                         packets = s.receivedRtpPackets();

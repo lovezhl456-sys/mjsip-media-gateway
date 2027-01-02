@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.control;
 
+import com.remond.speechgateway.support.CleanupAccumulator;
 import com.remond.speechgateway.llm.LanguageModel;
 import com.remond.speechgateway.provider.atd.diagnostic.AtdTrace;
 import com.remond.speechgateway.provider.atd.inference.AcousticInference;
@@ -171,8 +172,10 @@ public final class JavaSpeechController implements VoiceChannel {
 
     @Override public void close() {
         if (!closed.compareAndSet(false,true)) return;
-        text.close();
-        tasks.close();
-        acoustic.close();
+        var cleanup = new CleanupAccumulator();
+        cleanup.attempt(text::close);
+        cleanup.attempt(tasks::close);
+        cleanup.attempt(acoustic::close);
+        cleanup.rethrowIfFailed();
     }
 }

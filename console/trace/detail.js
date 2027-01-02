@@ -62,6 +62,7 @@ function metadata(c,s){
  return `<section class="panel pad metadata"><div class="panel-title"><h2>通话信息</h2>${sourceTag(c)}</div>
   ${division(c.source==='ledger'?'首次申请':'来电时间',dateTime(c.startedAt,true))}
   ${division('通话 ID',c.id)}
+  ${c.source==='daily'||c.source==='check'||c.status==='live'?`<a class="text" href="#control?call=${encodeURIComponent(c.id)}">转接与信令 ${icon('arrow',15)}</a>`:''}
   ${division('回答模型',modelName(c))}
   ${division('版本',c.release||'—')}
   ${c.codec?division('编码',c.codec):''}

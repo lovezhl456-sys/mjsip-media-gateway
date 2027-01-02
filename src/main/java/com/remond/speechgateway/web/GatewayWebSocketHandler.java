@@ -28,7 +28,7 @@ public class GatewayWebSocketHandler extends BinaryWebSocketHandler {
 
     public GatewayWebSocketHandler(SessionManager sessions, ObjectMapper objectMapper) {
         this.sessions = sessions;
-        this.objectMapper = objectMapper;
+        this.objectMapper = SessionJson.strict(objectMapper);
     }
 
     @Override
@@ -42,7 +42,8 @@ public class GatewayWebSocketHandler extends BinaryWebSocketHandler {
         }
         if (!gatewaySession.attach(connection)) {
             connection.closedByPeer();
-            socket.close(CloseStatus.POLICY_VIOLATION.withReason("media client already attached"));
+            socket.close(CloseStatus.POLICY_VIOLATION.withReason(gatewaySession.muted()
+                    ? "media direction muted" : "media client already attached"));
             return;
         }
         if (!socket.isOpen() || connection.isClosed()) {
@@ -69,17 +70,23 @@ public class GatewayWebSocketHandler extends BinaryWebSocketHandler {
     protected void handleTextMessage(WebSocketSession socket, TextMessage message) {
         AgentWebSocketConnection connection = requireConnection(socket);
         try {
-            if (connection.isCapture() && "capture_stop".equals(
-                    objectMapper.readTree(message.getPayload()).path("type").asText())) {
+            var body = objectMapper.readTree(message.getPayload());
+            if (connection.isCapture() && "capture_stop".equals(body.path("type").asText())) {
                 connection.close("capture stopped");
                 return;
             }
-            ControlEvent event = objectMapper.readValue(message.getPayload(), ControlEvent.class);
+            if (body.has("generation") && (!body.path("generation").isIntegralNumber()
+                    || body.path("generation").asLong() <= 0)) {
+                throw new IllegalArgumentException("generation 必须为正整数");
+            }
+            ControlEvent event = objectMapper.treeToValue(body, ControlEvent.class);
             if (!(event instanceof InterruptEvent interrupt)) {
                 throw new IllegalArgumentException("Agent 文本消息只接受 interrupt");
             }
             connection.session().interruptFromAgent(connection, interrupt.generation(), interrupt.reason());
-        } catch (IOException | RuntimeException error) {
+        } catch (IOException invalid) {
+            sendError(connection, "interrupt 消息格式错误");
+        } catch (RuntimeException error) {
             sendError(connection, error.getMessage());
         }
     }

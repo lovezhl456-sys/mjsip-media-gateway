@@ -1,6 +1,7 @@
 package com.remond.speechgateway.media;
 
 import com.remond.speechgateway.media.local.LocalDownlink;
+import com.remond.speechgateway.media.engine.PacketEngine;
 import com.remond.speechgateway.support.CleanupAccumulator;
 import com.remond.speechgateway.support.CloseCompletion;
 import java.util.Objects;
@@ -15,6 +16,7 @@ import org.restcomm.media.core.component.oob.OOBSplitter;
 import org.restcomm.media.core.rtp.channels.AudioChannel;
 import org.restcomm.media.core.scheduler.PriorityQueueScheduler;
 import org.restcomm.media.core.spi.ConnectionMode;
+import com.remond.speechgateway.media.rtp.RtpEndpoint;
 
 final class MediaCoreSession implements MediaSessionPort {
 
@@ -35,6 +37,15 @@ final class MediaCoreSession implements MediaSessionPort {
     private final boolean recordTransmittedPcm;
     private final BoundedMediaDispatcher callbacks;
     private final String localRtpAddress;
+    private volatile PacketEngine engine;
+    private volatile RtpEndpoint peer;
+    private volatile long mediaEpoch;
+    private volatile boolean transmitting=true;
+    private int initialMs;
+    private volatile long refreshes,moves,holds,resumes;
+    private final com.remond.speechgateway.media.dsp.AcousticProcessor.Mode front;
+    private final int payloadType;
+    @Override public com.remond.speechgateway.media.dsp.AcousticProcessor.Mode frontend() {return front;}
     private final String sdpAnswer;
     private final Runnable onClose;
     private final Runnable onClosing;
@@ -54,7 +65,10 @@ final class MediaCoreSession implements MediaSessionPort {
             LongConsumer callbackStarted,
             LongConsumer callbackDropRecorder,
             Runnable playbackDropRecorder,
-            CallRecording recording) {
+            CallRecording recording, PacketEngine engine,String frontend,int payloadType) {
+        this.payloadType=payloadType;
+        front=com.remond.speechgateway.media.dsp.AcousticProcessor.Mode.valueOf(frontend.toUpperCase(java.util.Locale.ROOT));
+        this.engine=engine;
         this.recording = recording;
         this.componentId = componentId;
         this.channel = Objects.requireNonNull(channel, "channel");
@@ -76,13 +90,15 @@ final class MediaCoreSession implements MediaSessionPort {
                 componentId + 1,
                 scheduler);
         // SRTP 发包回调中的负载已经加密。仅在发送收据到达后写入对应的编码前 PCM。
-        this.recordTransmittedPcm = recording != null && channel.isDtlsEnabled();
+        this.recordTransmittedPcm = recording != null && (channel.isDtlsEnabled() || engine!=null && engine.outputType()>=0);
         rtpPort = channel.getRtpPort();
         FrameTimeline.mark(FrameTimeline.Step.OPEN, rtpPort, componentId, channel.isDtlsEnabled() ? 1 : 0);
         if (FrameTimeline.ACTIVE || recording != null && !recordTransmittedPcm) {
             channel.setSentAudioListener(this::sent);
         }
         this.pcmSink.setListener(packet -> {
+            long epoch=mediaEpoch;
+            if((epoch&1)!=0) return;
             if (FrameTimeline.ACTIVE) FrameTimeline.mark(FrameTimeline.Step.INPUT, componentId, packet.timestampNs(),
                     FrameTimeline.activity(packet.pcm16le()));
             if (recording != null) {
@@ -95,6 +111,7 @@ final class MediaCoreSession implements MediaSessionPort {
                 FrameTimeline.mark(FrameTimeline.Step.INPUT,componentId,extra.timestampNs(),FrameTimeline.activity(extra.pcm16le()));
             }
             callbacks.dispatch(() -> {
+                if(epoch!=mediaEpoch) return;
                 callbackStarted.accept(packet.timestampNs());
                 pcmListener.accept(packet);
                 if (extra!=null) {
@@ -116,7 +133,12 @@ final class MediaCoreSession implements MediaSessionPort {
                 "gateway-dtmf-sink-" + componentId,
                 componentId + 2,
                 scheduler);
-        this.dtmfSink.setListener(packet -> callbacks.dispatchControl(() -> dtmfListener.accept(packet)));
+        this.dtmfSink.setListener(packet -> {
+            long epoch=mediaEpoch;
+            if((epoch&1)==0) callbacks.dispatchControl(() -> {
+                if(epoch==mediaEpoch) dtmfListener.accept(packet);
+            });
+        });
         this.gatewayOob = new OOBComponent(componentId + 3);
         this.gatewayOob.addOutput(dtmfSink.output());
         this.gatewayOob.updateMode(true, true);
@@ -127,13 +149,92 @@ final class MediaCoreSession implements MediaSessionPort {
         startComponents();
     }
 
+    @Override public java.util.Map<String,Long> audioMetrics() {
+        var data=engine==null?java.util.Map.of("adaptive",0L,"payloadType",(long)payloadType,
+                "clockRate",8000L,"pcmRate",8000L):engine.metrics();
+        var result=new java.util.LinkedHashMap<>(data);
+        if(recording!=null) recording.metrics(result);
+        var endpoint=peer;
+        if(endpoint!=null) {
+            result.put("packetHintMs",(long)endpoint.packetMs());
+            result.put("txPacketMs",20L);
+            result.put("mediaRefreshes",refreshes);
+            result.put("mediaMoves",moves);
+            result.put("mediaHolds",holds);
+            result.put("mediaResumes",resumes);
+            result.put("mediaReceive",endpoint.direction().receive?1L:0L);
+            result.put("mediaSend",endpoint.direction().send?1L:0L);
+        }
+        return java.util.Map.copyOf(result);
+    }
+
+    void initialPeer(RtpEndpoint endpoint,int initialMs) {
+        peer=endpoint;
+        this.initialMs=initialMs;
+    }
+
+    private void connect(RtpEndpoint endpoint) {
+        channel.connectRtp(endpoint.address(),endpoint.port());
+        channel.connectRtcp(endpoint.address(),endpoint.port()+1);
+        if(!channel.connectedTo(endpoint.address(),endpoint.port())) throw new IllegalStateException("RTP 或 RTCP 不能连接");
+    }
+
+    private void restoreMode(RtpEndpoint endpoint) {
+        channel.setConnectionMode(switch(endpoint.direction()) {
+            case DUPLEX -> ConnectionMode.SEND_RECV;
+            case RECEIVE -> ConnectionMode.RECV_ONLY;
+            case SEND -> ConnectionMode.SEND_ONLY;
+            case HELD -> ConnectionMode.INACTIVE;
+        });
+        transmitting=endpoint.direction().send;
+    }
+
+    @Override public synchronized boolean refreshRtp(RtpEndpoint requested,Runnable cut) {
+        var previous=peer;
+        if(previous==null || closeCompletion.hasStarted()) return false;
+        if(requested.equals(previous)) {refreshes++;return true;}
+        boolean moved=requested.moves(previous);
+        if(moved && downlink!=null) return false;
+        // 暂停收发后才改两只套接字。旧帧和排队中的按键不能穿越换端或保持边界。
+        mediaEpoch++;
+        transmitting=false;
+        try {
+            channel.setConnectionMode(ConnectionMode.INACTIVE);
+            if(moved) {
+                try {connect(requested);}
+                catch(RuntimeException unavailable) {
+                    connect(previous);
+                    restoreMode(previous);
+                    return false;
+                }
+            }
+            cut.run();
+            channel.discardQueuedG711();
+            if(engine==null && requested.packetMs()!=20) {
+                engine=PacketEngine.narrow(payloadType,initialMs,false);
+                idleRecovery=null;
+                channel.setAudioEngine(engine);
+            }
+            if(engine!=null) engine.changePeer();
+            peer=requested;
+            restoreMode(requested);
+            refreshes++;
+            if(moved) moves++;
+            if(previous.direction()==RtpEndpoint.Direction.DUPLEX && requested.direction()!=previous.direction()) holds++;
+            if(requested.direction()==RtpEndpoint.Direction.DUPLEX && requested.direction()!=previous.direction()) resumes++;
+            return true;
+        } finally {
+            mediaEpoch++;
+        }
+    }
+
     @Override public void enableIdleRecovery(java.util.function.BooleanSupplier eligible) {
-        if (recording==null && !channel.isDtlsEnabled() && !protectedUplink)
+        if (engine==null && recording==null && !channel.isDtlsEnabled() && !protectedUplink)
             idleRecovery=new IdleUplinkRecovery(eligible,channel::pollIdleG711);
     }
 
     @Override public void protectG711Uplink() {
-        if (!guardSelected(System.getenv())) return;
+        if (engine!=null || !guardSelected(System.getenv())) return;
         protectedUplink = true;
         channel.setG711Overflow(index -> FrameTimeline.mark(FrameTimeline.Step.OVERFLOW, componentId, index, 0));
         FrameTimeline.mark(FrameTimeline.Step.GUARD, componentId, 1, 0);
@@ -145,12 +246,13 @@ final class MediaCoreSession implements MediaSessionPort {
     }
 
     @Override public void discardQueuedUplink() {
-        if (!protectedUplink) return;
+        if (engine==null && !protectedUplink) return;
         channel.discardQueuedG711();
         FrameTimeline.mark(FrameTimeline.Step.FLUSH, componentId, 0, 0);
     }
 
     void enableLocalDownlink(String id, int accessPort) {
+        if (engine!=null && engine.outputType()>=0) return;
         downlink = LocalDownlink.publish(id,rtpPort,accessPort);
         if (downlink != null) channel.setSentAudioListener(this::sent);
     }
@@ -268,18 +370,21 @@ final class MediaCoreSession implements MediaSessionPort {
         dtmfListener = Objects.requireNonNull(listener, "listener");
     }
 
+    @Override public int promptWindowFrames() { return pcmSource.promptWindowFrames(); }
+
     @Override
     public boolean offerPcm(long generation, byte[] pcm8kFrame) {
         return offerPcm(generation, pcm8kFrame, null);
     }
 
-    private Runnable receipt(byte[] pcm, Runnable transmitted) {
+    private Runnable receipt(byte[] pcm,byte[] wide,Runnable transmitted) {
         if (!recordTransmittedPcm) {
             return transmitted;
         }
         byte[] copy = pcm.clone();
+        byte[] actual=wide!=null && recording.wide()?wide.clone():null;
         return () -> {
-            recording.sentPcm(copy);
+            recording.sentPcm(copy,actual);
             if (transmitted != null) {
                 transmitted.run();
             }
@@ -288,12 +393,18 @@ final class MediaCoreSession implements MediaSessionPort {
 
     @Override
     public boolean offerPcm(long generation, byte[] pcm8kFrame, Runnable transmitted) {
-        return !closeCompletion.hasStarted() && pcmSource.offer(generation, pcm8kFrame, receipt(pcm8kFrame, transmitted));
+        return transmitting && !closeCompletion.hasStarted() && pcmSource.offer(generation, pcm8kFrame, receipt(pcm8kFrame,null, transmitted));
     }
 
     @Override
     public boolean offerModelPcm(long generation, byte[] pcm8kFrame, Runnable transmitted) {
-        return !closeCompletion.hasStarted() && pcmSource.offerModelAudio(generation, pcm8kFrame, receipt(pcm8kFrame, transmitted));
+        return transmitting && !closeCompletion.hasStarted() && pcmSource.offerModelAudio(generation, pcm8kFrame, receipt(pcm8kFrame,null, transmitted));
+    }
+
+    @Override
+    public boolean offerWide(long generation,byte[] pcm,byte[] wide,Runnable transmitted,boolean model) {
+        return transmitting && !closeCompletion.hasStarted() &&
+                pcmSource.offerAligned(generation,pcm,wide,receipt(pcm,wide,transmitted),model);
     }
 
     @Override
@@ -360,6 +471,7 @@ final class MediaCoreSession implements MediaSessionPort {
                     channel.close();
                 }
             });
+            if (engine != null) cleanup.attempt(engine::close);
             if (downlink != null) cleanup.attempt(downlink::close);
             if (FrameTimeline.ACTIVE) FrameTimeline.mark(FrameTimeline.Step.CLOSE, componentId, 0, 0);
             if (recording != null) {

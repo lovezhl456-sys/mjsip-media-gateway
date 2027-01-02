@@ -54,6 +54,12 @@ flowchart TB
 
 [可选 TEN Q4](../deployment/ten-turn.md) 使用文字组件的专用回环协议。`TenEvidence` 每通独立，在途请求和待处理最新稿各最多一个。推理线程只提交结果，通话循环核对时钟与版本。挂断取消任务并关闭专用客户端。
 
+## 音频来源与判轮
+
+[接收时钟](playback.md)给每帧标明原包、纠错、外推或补静音。主识别保持时间连续。补偿帧在判轮、近端起声和来电人声分支使用零值，不能单独触发暂停或进入声纹参考。TinySilero 每 512 个 16 kHz 采样点更新语音概率。WebRTC VAD 每 20 ms 检查一帧 8 kHz 近端信号。观察模式仅记录。均衡模式在增益前由 [VoiceFusion](../../src/main/java/com/remond/speechgateway/provider/atd/audio/VoiceFusion.java) 结合 WebRTC 活动、TinySilero 概率、幅度和过零率估计噪声底。两路支持时允许低声进入连续起声判定，低概率的宽谱噪声被排除，确认人声的短尾保留三帧。起声仍需连贯三帧。缺少任一路时回到原能量条件。模型的阳性计数不等于话轮数。
+
+[AcousticProcessor](../../src/main/java/com/remond/speechgateway/media/dsp/AcousticProcessor.java) 的 SpeexDSP 回声滤波器使用本腿发送回执后的参考。既有投影已处理时保留该结果，否则须满足能量下降与相关条件才采用自适应结果。AGC2 以 10 ms 为步长处理主识别副本，增益上限默认 12 dB，设为 0 可独立关闭增益。释放通话时销毁状态。依赖缺失保留原有近端路径。
+
 ## 识别与判轮并行
 
 **定稿和接话分开决定。** 检测器没有确认接话时，识别仍可听完整段。已有答复尚在等待或播报时，真实问题、明确改口、叫停沿用已有意图判断。语义不明的陈述须等到定稿，再核对是否有超过一秒的有效发声，或主识别和短识别是否共同覆盖并确认了末句。静音和相同音频位置的重复通知不会累加发声。只有短声且接话依据不足时记录 `asr_no_takeover`，保留原答。若原答在复核期间自然结束，也不会自动把短声变成新问题。
@@ -130,7 +136,7 @@ flowchart TD
 
 ### 弱声追问怎样复听
 
-- 启用电话插话保护时，[OverlapLevel](../../src/main/java/com/remond/speechgateway/provider/atd/audio/OverlapLevel.java) 只向判轮器提供独立的限幅副本。连续三帧有声才逐步增加增益，上限为五倍。发现强音立即恢复原幅，连续静音一拍后重置。回声判别、近端检测与主识别继续用原输入。
+- 启用电话插话保护时，[OverlapLevel](../../src/main/java/com/remond/speechgateway/provider/atd/audio/OverlapLevel.java) 只向判轮器提供独立的限幅副本。连续三帧有声才逐步增加增益，上限为五倍。发现强音立即恢复原幅，连续静音一拍后重置。回声判别、近端检测与主识别均不使用这份判轮专用副本。
 - [AcousticContinuation](../../src/main/java/com/remond/speechgateway/provider/atd/control/AcousticContinuation.java) 只在同通普通咨询确认让话后复听。上一答须已有实质发声回执，或已提交且仍在等正文。失效任务、已结束的回复、纯附和或没确认交接的声音都不会凭这个条件启动复听。上一问最多 5.5 秒，新问 0.52 至 3.5 秒。通过两段能量和峰值严格筛选后，把上一问和增益受限的当前副本送给同一台本机主识别。只提取清楚分句边界后的当前片段，核对长度、原话重合度、常见否定词的位置和风险条件。指令、精确字段、预约变更和授权问题不靠复听决定。
 - 复听只有一次。收到新增有效语音、窗口切换、授权准备或正式定稿时结束。正常送音时，等待超过一个 320 毫秒判轮周期便把主稿交还，迟到结果作废。原始音频不会进入外部文字工作流。若本轮实际调用外部模型，经筛选的弱声候选和原转写一并作为文字发送，供辨别同音字，不能据此清队、替换定稿、改变任务条件或追加一次模型调用。候选不能覆盖后续主稿修订。
 
@@ -169,3 +175,13 @@ stateDiagram-v2
 ```
 
 未知用量保留整笔预占，不能当作实际花费或零费用。挂断仍会尝试完成清算。数据库不可用时不继续新扣费，异常中止后残留的 `RESERVED` 需要对账。普通配置按配置名累计。两种固定 GPT 配置保留累计列，准入时按北京时间自然日统计已发生和预占金额，最终以网关共享额度为准。`call_limit_usd=0` 表示没有附加单通上限。表中不自动合并其他系统的历史用量。
+
+## 从号码到媒体回执
+
+1. [路由](../../src/main/java/com/remond/speechgateway/routing/SipRoutingProperties.java)启动时验证内置模式或扩展后端。被叫号码只选择已绑定的处理器。[后端装配](../../src/main/java/com/remond/speechgateway/assembly/BackendRouter.java)负责注册与配置，厂商连接资源仍由各自的适配器管理。剧本运行时只接收已启用剧本的号码集合。
+2. [会话](../../src/main/java/com/remond/speechgateway/service/SessionManager.java)为一次协商读取一份媒体策略，按会话建立后端。[主链路](../../src/main/java/com/remond/speechgateway/service/GatewaySession.java)在切代锁下交付主音频和 Agent 消息。通过 `CallTrace.Leg` 发送脱敏事件，查询和文件写入归操作台。
+3. [旁路](../../src/main/java/com/remond/speechgateway/service/InputObservers.java)仅在有观察者时建立。每通每个观察者独立串行，最多积压 16 帧，满时淘汰最旧语音。外部打断、保持、输入静音取消待发旧音频，内部播放权切换保留连续上行。正在运行的观察回调可以结束，连续切代通知可能合并。关闭时请求合作取消，1 秒后仍未结束就保留同名保护并告警，直到 SDK 真正退出。主后端的音频不得放进这个允许丢帧的队列。
+4. [模型事件](../../src/main/java/com/remond/speechgateway/provider/atd/control/event/SpeechEvent.java)区分识别、答复、合成和诊断。先排除失效代次，再解码音频。`AtdSpeechCall` 在原有单通队列里处理授权分句、失败通知和实际发送回执。`AtdObserver` 不推进判轮，`TurnSink` 只承接判轮命令。
+5. [策略语言层](../../src/main/java/com/remond/speechgateway/provider/atd/policy/language/Consultation.java)识别询问、改口与撤回。任务和偏好读取同一事实，不回调对话状态。`G711` 与窄带解码器在 `media.engine`，协议和音频格式保持不变。
+
+关闭顺序、等待和隔离的可执行样本见 [SessionLifecycleTest](../../src/test/java/com/remond/speechgateway/service/SessionLifecycleTest.java) 和 [InputObserversTest](../../src/test/java/com/remond/speechgateway/service/InputObserversTest.java)。

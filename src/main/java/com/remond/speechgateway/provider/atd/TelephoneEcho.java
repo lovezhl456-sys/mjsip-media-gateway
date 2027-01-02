@@ -1,6 +1,8 @@
 package com.remond.speechgateway.provider.atd;
 
 import com.remond.speechgateway.media.PcmResampler;
+import com.remond.speechgateway.media.dsp.EchoAligner;
+import java.util.Map;
 
 /**
  * 每通独立的窄带回声参考。只比较已发出的 20 ms 电话帧，按实际下采样方式取参考。
@@ -13,7 +15,18 @@ final class TelephoneEcho {
     private int next;
     private long lastInput=-1, candidateDelay=-1, candidateAt=-1;
     private short[] previous;
-    private boolean pathKnown;
+    private boolean pathKnown, near;
+    private final EchoAligner aligner;
+    private final com.remond.speechgateway.media.signal.FrameCost cost=new com.remond.speechgateway.media.signal.FrameCost();
+
+    TelephoneEcho() {this(true);}
+    TelephoneEcho(boolean precise) {aligner=precise?new EchoAligner():null;}
+
+    boolean nearPresent() {return near;}
+    void counters(Map<String,Long> values) {
+        if(aligner!=null) aligner.snapshot(values);
+        cost.snapshot(values,"echo");
+    }
 
     // 近端元音延续时，单个截面也可能与扬声器的另一段元音高度相似。
     // 检验前 10 ms 及整个 20 ms 帧，要求两个半帧在同一周期下都延续。无需等待下一帧。
@@ -57,18 +70,45 @@ final class TelephoneEcho {
 
     void sent(byte[] pcm24,long now) {
         if (pcm24.length!=SAMPLES*6)return;
-        short[] data=decode(PcmResampler.convert(pcm24,24000,8000));
+        reference(PcmResampler.convert(pcm24,24000,8000), now);
+    }
+
+    void reference(byte[] pcm8,long now) {
+        reference(pcm8,now,now*1_000_000L);
+    }
+
+    void reference(byte[] pcm8,long now,long sentNs) {
+        if (pcm8.length!=2*SAMPLES) return;
+        short[] data=decode(pcm8);
+        if(aligner!=null) aligner.reference(data,now,sentNs);
         recent[next]=new Reference(now,data,dot(data,data));
         next=(next+1)%recent.length;
     }
 
     byte[] filter(byte[] incoming,long now) {
+        near=false;
         if (incoming.length!=2*SAMPLES || recent[0]==null)return incoming;
+        long started=System.nanoTime();
+        try {return project(incoming,now);}
+        finally {cost.elapsed(System.nanoTime()-started);}
+    }
+
+    private byte[] project(byte[] incoming,long now) {
         short[] samples=decode(incoming);
         double energy=dot(samples,samples);
         short[] prior=now-lastInput==20 ? previous : null;
         lastInput=now;
         previous=pathKnown ? null : samples;
+        if(aligner!=null) {
+            byte[] exact=aligner.subtract(samples,energy,now,prior!=null && continuous(prior,samples));
+            near=aligner.nearPresent();
+            if(exact!=null) {
+                pathKnown=true;
+                previous=null;
+                return exact;
+            }
+            if(near) return incoming;
+        }
         if (energy<SAMPLES*25*25)return incoming;
         Reference best=null;
         double gain=0;
@@ -101,6 +141,7 @@ final class TelephoneEcho {
         byte[] result=new byte[2*SAMPLES];
         // 两次 G.711 量化会留下微弱噪声。混有可辨近端音时只扣去投影，不清除整帧。
         if (energy-matched<=SAMPLES*28*28)return result;
+        near=aligner!=null && energy-matched>energy*.006;
         for (int i=0;i<SAMPLES;i++) {
             int v=(int)Math.round(samples[i]-gain*best.data[i]);
             int safe=Math.max(Short.MIN_VALUE,Math.min(Short.MAX_VALUE,v));

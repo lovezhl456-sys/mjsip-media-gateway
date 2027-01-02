@@ -28,7 +28,7 @@ class OverlapConfigurationTest {
             for (boolean javaControl:List.of(true,false)) {
                 var options=new AtdOptions(19300,19372,true,"",0,javaControl);
                 try (var call=new AtdSpeechCall(options,mock(HttpClient.class),new ObjectMapper(),
-                        mock(SpeechBackend.Output.class),new AtdSpeechCall.Monitor(){})) {
+                        mock(SpeechBackend.Output.class),new AtdObserver(){})) {
                     assertEquals(1,policies.size());
                     var policy=policies.remove(0);
                     var intent=timing.remove(0);

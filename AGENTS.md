@@ -11,6 +11,9 @@
 
 ## 语音中控的模块边界
 
+- `routing` 解析号码与直连策略，`assembly` 装配后端。插件用 `SpeechBackendProvider`，路由只暴露剧本号码给剧本运行时。会话与信令只引用 `CallTrace` 和 `MediaPolicySource`，不读写控制台文件。ATD 的语言识别放在 `policy/language`，属于规则的下游。`AtdObserver` 和 `TurnSink` 需要访问包内事件与状态，留在同包并保持包私有。
+- 三个模块构建后运行 `python3.12 -B -m scripts.quality.boundaries` 检查字节码。禁止跨包环，保留的同包顶层类型组及原因见 [例外清单](tests/quality/cycles.tsv)。消除组时同时删除对应例外。`npm --prefix console run lint` 检查网站模块循环和导入目标。完整门禁与失败判据见[质量指南](docs/verification/quality.md)。
+
 - 能力按组件划分，外部文字模型调用放在独立 Maven 模块 `components/llm`。新模型协议实现 `LanguageModel`，由 `AtdComponents` 装配。禁止把密钥读取、供应商协议或流式解析散落在 SIP、判轮、合成和对话规则中。文字模块不依赖网关、JDBC 或本机语音服务。
 - 网页语音测试的 SIP 事务、私有 SDP、RTP 和发送节拍归 `components/voice-test-ws`。Spring 适配归 `voicetest`，媒体回调归 `media/WsRtpMediaSession`，两种入口共用 `TelephoneSeat`。网页组件位于 `console/dial`，不把网络或音频对象附在会随导航重建的 DOM 上。独立测试运行 `./scripts/mvnw -pl components/voice-test-ws verify`。实际拨测遵循 [网页拨测部署](docs/deployment/voice-test.md)。
 - Java 控制模式下，语音窗口、判轮事件、打断、业务规则、费用、授权和回执在 Java 内。Python 仅处理推理和必要的声学预处理、模型状态与设备调度。新增协议分别回归两个入口，禁止隐式降级到兼容模式。
@@ -20,6 +23,19 @@
 
 - `playbook` 只决定可用输入、场景、受控动作和回执。`playbook/runtime` 连接单通事件队列与后台执行，`playbook/store` 负责目录、事务和摘要。预约只由 `TaskState` 持有，媒体发送权只在 Java 语音控制，直连坐席只交给 `CallControl`。禁止从剧本执行代码、发任意网络请求或选择任意外呼号码。
 - `console/playbooks` 只维护表单、视图和模拟步骤，禁止在前端复制业务状态机。测试见[剧本回归入口](docs/playbooks.md#回归入口)。变更同时核对 [9988 试拨](docs/deployment/voice-test.md)、未配置分机、按键去重、迟到结果、重开读回和共享席位。
+
+## 媒体处理边界
+
+- `media/engine` 按接收腿维护包序、缓冲、时钟、补偿来源与回授。`media/signal` 维护各方向独立的重采样状态。`media/dsp` 通过 `native/media-engine` 装配可选原生能力。SIP、WebRTC 和业务逻辑不能直接持有原生句柄。
+- `sip/SipMediaRefresh` 管理对话内提议，`media/rtp` 定义媒体端点，`media/webrtc` 只处理已登记的候选、ICE 服务和媒体身份。`operations/RtcProbe` 只能建立受限回环测试，不能指定呼叫目标。用 `extended.interop` 和 `tests/direct/browser/verify.py rtc` 核对换端与回收。
+- 不改相邻 Media Core 工作树。按 `scripts/bootstrap-media-core.sh` 顺序应用补丁。上行只走一个出队时钟，补偿音不得成为独立起声或打断证据。发送回执和撤销代次同样约束宽带副本。
+- 基础构建须保留 G.711。原生包按[可选媒体组件](docs/deployment/optional-media.md)构建，按[媒体回归](docs/verification/README.md#媒体回归)核验真实 RTP、编码时钟和互通。同步检查 `console/control` 的在通、结束、旧档案和关闭模式。
+
+## 通话控制边界
+
+- `operations` 管理操作编号、登记提示、线路策略和有界匿名轨迹。媒体代次和播放游标归 `service`，坐席拨号归 `direct`，数字窗口归 `digits`。新命令不得暴露任意目标或路径。按[通话控制回归](docs/operations.md#回归)验证新旧线路、撤销、重复命令和释放。
+- 新增网页和 Python 用例递归发现，目录迁移或改名后按[验证清单](docs/verification/quality.md)核对实际执行项。常规检查运行 `python3.12 -B -m scripts.quality portable`。完整检查还要跑真实双腿、断开回切、插件故障与空库剧本编辑器。
+- `console/control` 只渲染已授权的操作和事件。调整控制入口必须同步部署白名单、代理和界面说明。
 
 ## 通话诊断边界
 

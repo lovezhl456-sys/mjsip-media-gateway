@@ -18,7 +18,7 @@
     <properties>
         <mjsip.version>2.0.6-SNAPSHOT</mjsip.version>
         <media-core.version>8.2.0-SNAPSHOT</media-core.version>
-        <gateway.test.excluded-groups>uplink-denoise-native</gateway.test.excluded-groups>
+        <gateway.test.excluded-groups>uplink-denoise-native | media-engine</gateway.test.excluded-groups>
     </properties>
 
     <dependencies>
@@ -226,6 +226,14 @@
                 <artifactId>maven-antrun-plugin</artifactId>
                 <executions>
                     <execution>
+                        <id>remove-stale-media-bundle</id>
+                        <phase>initialize</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target><delete dir="${project.build.outputDirectory}/native-media"/></target>
+                        </configuration>
+                    </execution>
+                    <execution>
                         <id>clear-stale-test-reports</id>
                         <phase>process-test-classes</phase>
                         <goals><goal>run</goal></goals>
@@ -264,8 +272,34 @@
                 </property>
             </activation>
             <properties>
-                <gateway.test.excluded-groups/>
+                <gateway.test.excluded-groups>media-engine</gateway.test.excluded-groups>
             </properties>
+        </profile>
+        <profile>
+            <id>media-engine</id>
+            <properties><gateway.test.excluded-groups/></properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-antrun-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>bundle-media-engine</id>
+                                <phase>generate-resources</phase>
+                                <goals><goal>run</goal></goals>
+                                <configuration>
+                                    <target>
+                                        <exec executable="bash" failonerror="true">
+                                            <arg value="${project.basedir}/../scripts/build-media-engine.sh"/>
+                                        </exec>
+                                    </target>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
         </profile>
     </profiles>
 </project>

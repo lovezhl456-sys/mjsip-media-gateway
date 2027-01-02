@@ -1,0 +1,379 @@
+diff --git a/spi/src/main/java/org/restcomm/media/core/spi/memory/Frame.java b/spi/src/main/java/org/restcomm/media/core/spi/memory/Frame.java
+--- a/spi/src/main/java/org/restcomm/media/core/spi/memory/Frame.java
++++ b/spi/src/main/java/org/restcomm/media/core/spi/memory/Frame.java
+@@ -47,6 +47,10 @@
+     private volatile Format format;
+     private volatile String header;
+     private volatile Runnable transmitCallback;
++    // 单一来源且按整帧传递的不可变附属信息。混音、拆帧和回收时清除。
++    private Object audioContext;
++    public Object getAudioContext() { return audioContext; }
++    public void setAudioContext(Object value) { audioContext = value; }
+     private volatile long playbackGeneration;
+     
+     protected AtomicBoolean inPartition=new AtomicBoolean(false);
+@@ -163,6 +167,7 @@
+         frame.format = format;
+         frame.timestamp = timestamp;
+         frame.header = header;
++        frame.audioContext = audioContext;
+         frame.transmitCallback = transmitCallback;
+         frame.playbackGeneration = playbackGeneration;
+         return frame;
+diff --git a/spi/src/main/java/org/restcomm/media/core/spi/memory/Partition.java b/spi/src/main/java/org/restcomm/media/core/spi/memory/Partition.java
+--- a/spi/src/main/java/org/restcomm/media/core/spi/memory/Partition.java
++++ b/spi/src/main/java/org/restcomm/media/core/spi/memory/Partition.java
+@@ -55,6 +55,7 @@
+     		return;
+     	}
+         frame.setHeader(null);
++        frame.setAudioContext(null);
+         frame.setTransmitCallback(null);
+         frame.setPlaybackGeneration(Frame.NO_PLAYBACK_GENERATION);
+         frame.setDuration(Long.MAX_VALUE);
+diff --git a/component/src/main/java/org/restcomm/media/core/component/audio/AudioComponent.java b/component/src/main/java/org/restcomm/media/core/component/audio/AudioComponent.java
+--- a/component/src/main/java/org/restcomm/media/core/component/audio/AudioComponent.java
++++ b/component/src/main/java/org/restcomm/media/core/component/audio/AudioComponent.java
+@@ -56,6 +56,8 @@
+ 	private final int[] data;
+ 	final AtomicBoolean first;
+ 	private Runnable transmitCallback;
++    private Object audioContext;
++    Object getAudioContext() { return audioContext; }
+ 	private long playbackGeneration;
+ 
+ 	/**
+@@ -101,6 +103,7 @@
+ 
+     public void perform() {
+         this.first.set(true);
++        this.audioContext = null;
+         this.transmitCallback = null;
+         this.playbackGeneration = Frame.NO_PLAYBACK_GENERATION;
+ 
+@@ -119,11 +122,13 @@
+                     }
+ 
+                     if (first.get()) {
++                        this.audioContext = inputFrame.getAudioContext();
+                         this.transmitCallback = inputFrame.getTransmitCallback();
+                         this.playbackGeneration = inputFrame.getPlaybackGeneration();
+                         this.first.set(false);
+                     } else {
+-                        this.transmitCallback = null;
++                        this.audioContext = null;
++        this.transmitCallback = null;
+                         this.playbackGeneration = Frame.NO_PLAYBACK_GENERATION;
+                     }
+                 } finally {
+@@ -154,10 +159,10 @@
+ 	}
+ 
+ 	public void offer(int[] data) {
+-		offer(data, null, Frame.NO_PLAYBACK_GENERATION);
++		offer(data, null, Frame.NO_PLAYBACK_GENERATION, null);
+ 	}
+ 
+-	void offer(int[] data, Runnable callback, long generation) {
++	void offer(int[] data, Runnable callback, long generation, Object context) {
+ 		if (!this.shouldWrite.get()) {
+ 			return;
+ 		}
+@@ -175,6 +180,7 @@
+ 		outputFrame.setLength(PACKET_SIZE);
+ 		outputFrame.setDuration(PERIOD);
+ 		outputFrame.setFormat(FORMAT);
++		outputFrame.setAudioContext(context);
+ 		outputFrame.setTransmitCallback(callback);
+ 		outputFrame.setPlaybackGeneration(generation);
+ 
+diff --git a/component/src/main/java/org/restcomm/media/core/component/audio/AudioInput.java b/component/src/main/java/org/restcomm/media/core/component/audio/AudioInput.java
+--- a/component/src/main/java/org/restcomm/media/core/component/audio/AudioInput.java
++++ b/component/src/main/java/org/restcomm/media/core/component/audio/AudioInput.java
+@@ -88,6 +88,7 @@
+                 // Playback metadata identifies a single aligned frame.
+                 if (count == 0 && oldData.length == packetSize
+                         && frame.getOffset() == 0 && frame.getLength() == packetSize) {
++                    activeFrame.setAudioContext(frame.getAudioContext());
+                     activeFrame.setTransmitCallback(frame.getTransmitCallback());
+                     activeFrame.setPlaybackGeneration(frame.getPlaybackGeneration());
+                 }
+diff --git a/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java b/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
+--- a/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
++++ b/component/src/main/java/org/restcomm/media/core/component/audio/AudioSplitter.java
+@@ -262,6 +262,7 @@
+ 			try {
+ 			// summarize all
+ 			boolean first = true;
++			Object context = null;
+ 
+ 			final Iterator<AudioComponent> insideRIterator = insideComponents.valuesIterator();
+ 			while (insideRIterator.hasNext()) {
+@@ -272,7 +273,9 @@
+ 					if (first) {
+ 						System.arraycopy(current, 0, total, 0, total.length);
+ 						first = false;
++						context = component.getAudioContext();
+ 					} else {
++						context = null;
+ 						for (int i = 0; i < total.length; i++) {
+ 							total[i] += current[i];
+ 						}
+@@ -320,7 +323,7 @@
+ 					return -1;
+ 				}
+ 				AudioComponent component = outsideSIterator.next();
+-				component.offer(total);
++				component.offer(total, null, Frame.NO_PLAYBACK_GENERATION, context);
+ 			}
+ 
+ 			resubmitIfStarted(this);
+@@ -353,6 +356,7 @@
+ 			try {
+ 			// summarize all
+ 			boolean first = true;
++			Object context = null;
+ 			Runnable transmitCallback = null;
+ 			long playbackGeneration = Frame.NO_PLAYBACK_GENERATION;
+ 
+@@ -365,10 +369,12 @@
+ 					if (first) {
+ 						System.arraycopy(current, 0, total, 0, total.length);
+ 						first = false;
++						context = component.getAudioContext();
+ 						transmitCallback = component.getTransmitCallback();
+ 						playbackGeneration = component.getPlaybackGeneration();
+ 					} else {
+ 						transmitCallback = null;
++						context = null;
+ 						playbackGeneration = Frame.NO_PLAYBACK_GENERATION;
+ 						for (int i = 0; i < total.length; i++) {
+ 							total[i] += current[i];
+@@ -414,7 +420,7 @@
+ 					return -1;
+ 				}
+ 				AudioComponent component = insideSIterator.next();
+-				component.offer(total, transmitCallback, playbackGeneration);
++				component.offer(total, transmitCallback, playbackGeneration, context);
+ 			}
+ 
+ 			resubmitIfStarted(this);
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/AudioPacketEngine.java b/rtp/src/main/java/org/restcomm/media/core/rtp/AudioPacketEngine.java
+new file mode 100644
+--- /dev/null
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/AudioPacketEngine.java
+@@ -0,0 +1,17 @@
++package org.restcomm.media.core.rtp;
++
++import org.restcomm.media.core.spi.memory.Frame;
++
++/** 单腿可选音频处理器。到包只入队，读取由原有媒体时钟调度，编码在发包代次检查之后执行。 */
++public interface AudioPacketEngine {
++    boolean accepts(int payloadType);
++    boolean enqueue(RtpPacket packet);
++    void event(RtpPacket packet);
++    Frame read();
++    void discard();
++    void report(int fraction);
++    int clockRate();
++    // 小于零时保留原 DSP 编码路径。
++    int outputType();
++    byte[] encode(Frame pcm);
++}
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RTPInput.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RTPInput.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RTPInput.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RTPInput.java
+@@ -61,6 +61,8 @@
+     private static final Logger logger = LogManager.getLogger(RTPInput.class);
+     
+     private AudioInput input;
++    private volatile AudioPacketEngine engine;
++    void setAudioEngine(AudioPacketEngine value) { this.engine = value; }
+ 	/**
+      * Creates new receiver.
+      */
+@@ -107,7 +109,9 @@
+ 
+     @Override
+     public Frame evolve(long timestamp) {
+-    	Frame currFrame=rxBuffer.read(timestamp);
++    	AudioPacketEngine selected = engine;
++        if (selected != null) return selected.read();
++        Frame currFrame=rxBuffer.read(timestamp);
+     	
+     	if(currFrame!=null)
+         {
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RTPOutput.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RTPOutput.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RTPOutput.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RTPOutput.java
+@@ -129,7 +129,7 @@
+ 		Runnable transmitCallback = frame.getTransmitCallback();
+ 		long playbackGeneration = frame.getPlaybackGeneration();
+ 		// do transcoding
+-		if (dsp != null && formats != null && !formats.isEmpty()) {
++		if (dsp != null && formats != null && !formats.isEmpty() && !this.transmitter.externalEncoder()) {
+ 			try {
+ 				frame = dsp.process(frame, format, formats.get(0));
+ 			} catch (Exception e) {
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpChannel.java
+@@ -172,6 +172,13 @@
+ 
+     public OOBComponent getOobComponent() {
+         return this.oobComponent;
++    }
++
++    public void setAudioEngine(AudioPacketEngine engine) {
++        this.rtpHandler.setAudioEngine(engine);
++        this.transmitter.setAudioEngine(engine);
++        this.statistics.setLossFeedback(engine == null ? null : engine::report);
++        if (engine != null) this.clock.setClockRate(engine.clockRate());
+     }
+ 
+     public void setG711Overflow(java.util.function.IntConsumer observer) {
+@@ -552,6 +559,7 @@
+ 
+         // RTP reset
+         this.handlers.removeHandler(this.rtpHandler);
++        setAudioEngine(null);
+         this.rtpHandler.reset();
+         this.transmitter.reset();
+ 
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpHandler.java
+@@ -54,6 +54,12 @@
+ 	private final RtpClock oobClock;
+ 	
+ 	private FixedJitterBuffer jitterBuffer;
++    private volatile AudioPacketEngine audioEngine;
++
++    void setAudioEngine(AudioPacketEngine engine) {
++        this.rtpInput.setAudioEngine(engine);
++        this.audioEngine = engine;
++    }
+ 	private int jitterBufferSize;
+ 	private final RTPInput rtpInput;
+ 	private final DtmfInput dtmfInput;
+@@ -132,7 +138,9 @@
+ 	}
+ 
+ 	public void discardQueuedG711() {
+-		this.jitterBuffer.discardQueuedG711();
++		AudioPacketEngine engine = this.audioEngine;
++        if (engine != null) engine.discard();
++        else this.jitterBuffer.discardQueuedG711();
+ 	}
+ 
+ 	public void useJitterBuffer(boolean useBuffer) {
+@@ -303,12 +311,18 @@
+ 					this.statistics.onRtpReceive(rtpPacket);
+ 					// Write packet
+ 					int payloadType = rtpPacket.getPayloadType();
+-					RTPFormat format = rtpFormats.find(payloadType);
++					AudioPacketEngine engine = this.audioEngine;
++                    if (engine != null && engine.accepts(payloadType)) {
++                        if (engine.enqueue(rtpPacket)) rtpInput.onFill();
++                        return null;
++                    }
++                    RTPFormat format = rtpFormats.find(payloadType);
+ 					if(format != null) {
+ 						if(RtpChannel.DTMF_FORMAT.matches(format.getFormat())) {
+-							dtmfInput.write(rtpPacket);
++							if (engine != null) engine.event(rtpPacket);
++                            dtmfInput.write(rtpPacket);
+ 						} else {
+-							jitterBuffer.write(rtpPacket, format);
++							if (engine == null) jitterBuffer.write(rtpPacket, format);
+ 						}
+ 					} else {
+ 						logger.warn("Dropping packet because payload type (" + payloadType + ") is unknown.");
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/RtpTransmitter.java
+@@ -98,6 +98,13 @@
+ 	private boolean sendingAudio;
+ 	private long playbackGeneration = Frame.NO_PLAYBACK_GENERATION;
+ 	private volatile Consumer<RtpPacket> sentAudioListener;
++    private volatile AudioPacketEngine encoder;
++    void setAudioEngine(AudioPacketEngine engine) {
++        encoder = engine != null && engine.outputType() >= 0 ? engine : null;
++        if (encoder != null) rtpClock.setClockRate(engine.clockRate());
++    }
++
++    boolean externalEncoder() { return encoder != null; }
+ 	private long dtmfTimestamp;
+ 	private long dtmfDuration;
+ 	private int sequenceNumber;
+@@ -464,7 +471,8 @@
+ 		}
+ 
+ 		// determine current RTP format if it is unknown
+-		if (currentFormat == null || !currentFormat.getFormat().matches(frame.getFormat())) {
++		AudioPacketEngine engine = encoder;
++        if (engine == null && (currentFormat == null || !currentFormat.getFormat().matches(frame.getFormat()))) {
+ 			currentFormat = formats.getRTPFormat(frame.getFormat());
+ 			// discard packet if format is still unknown
+ 			if (currentFormat == null) {
+@@ -498,7 +506,16 @@
+ 		}
+ 
+ 		timestamp = nextTimestamp;
+-		rtpPacket.wrap(startsTalkspurt, currentFormat.getID(), this.sequenceNumber++, timestamp, this.statistics.getSsrc(), frame.getData(), frame.getOffset(), frame.getLength());
++		if (engine == null) {
++            rtpPacket.wrap(startsTalkspurt, currentFormat.getID(), this.sequenceNumber++, timestamp, this.statistics.getSsrc(), frame.getData(), frame.getOffset(), frame.getLength());
++        } else {
++            byte[] data = engine.encode(frame);
++            if (data == null || data.length == 0 || data.length > RtpPacket.RTP_PACKET_MAX_SIZE - 12) {
++                frame.recycle();
++                return false;
++            }
++            rtpPacket.wrap(startsTalkspurt, engine.outputType(), this.sequenceNumber++, timestamp, this.statistics.getSsrc(), data, 0, data.length);
++        }
+ 
+ 		frame.recycle();
+ 		try {
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/AudioChannel.java
+@@ -56,7 +56,11 @@
+ 		this.rtpChannel.enableAudioPlayoutClock(pacer, dropRecorder);
+ 	}
+ 
+-	public void setG711Overflow(java.util.function.IntConsumer observer) {
++	public void setAudioEngine(org.restcomm.media.core.rtp.AudioPacketEngine engine) {
++        this.rtpChannel.setAudioEngine(engine);
++    }
++
++    public void setG711Overflow(java.util.function.IntConsumer observer) {
+ 		this.rtpChannel.setG711Overflow(observer);
+ 	}
+ 
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpStatistics.java b/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpStatistics.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpStatistics.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/statistics/RtpStatistics.java
+@@ -611,7 +611,10 @@
+ 		this.rtcpTxOctets += packet.getSize();
+ 	}
+ 	
+-	public void onRtcpReceive(RtcpPacket rtcpPacket) {
++	private volatile java.util.function.IntConsumer lossFeedback;
++    public void setLossFeedback(java.util.function.IntConsumer sink) { this.lossFeedback = sink; }
++
++    public void onRtcpReceive(RtcpPacket rtcpPacket) {
+ 		/*
+ 		 * All RTCP packets MUST be sent in a compound packet of at least two
+ 		 * individual packets. The first RTCP packet in the compound packet MUST
+@@ -626,6 +629,11 @@
+ 		 */
+ 		switch (rtcpPacket.getPacketType()) {
+ 		case RTCP_REPORT:
++            java.util.function.IntConsumer sink = lossFeedback;
++            if (sink != null) {
++                RtcpReportBlock feedback = report.getReportBlock(this.ssrc);
++                if (feedback != null) sink.accept(feedback.getFraction() & 255);
++            }
+ 
+ 			/*
+ 			 * When an RTP or (non-bye) RTCP packet is received from a

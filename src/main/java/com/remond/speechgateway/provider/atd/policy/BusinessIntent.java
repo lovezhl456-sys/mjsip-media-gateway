@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.policy;
 
+import com.remond.speechgateway.provider.atd.policy.language.Consultation;
 import java.util.regex.Pattern;
 import static com.remond.speechgateway.provider.atd.policy.Safety.Reason;
 
@@ -62,9 +63,6 @@ final class BusinessIntent {
     private static final Pattern DELEGATE_RELAY=Pattern.compile(
             "(?:帮我|替我|为我|代我|麻烦你|请你)[^，,。!?]{0,14}(?:留言|转达|转告|捎(?:个|句)?话|留(?:个|条|一个|一?句)?(?:口信|话))");
     private static final Pattern WRITE=Pattern.compile("写|草拟|拟一|措辞|翻译|复述|润色|怎么|如何|怎样|说法");
-    private static final Pattern ADVICE=Pattern.compile(
-            "怎么|如何|为什么|为何|原因|流程|步骤|注意什么|注意事项|在哪里|在哪儿|一般|怎样|多久|建议|区别|\\b(?:how|why|where)\\b");
-
     private static final Pattern HELD=Pattern.compile(
             "帮我留|给我留|帮我[订定]|为我[订定]|预留|保留|预约|预[订定]|留位|[订定]位|占位|安排|订的|留的|订到|订下|[订定]好");
     private static final Pattern GUARANTEE=Pattern.compile(
@@ -93,8 +91,6 @@ final class BusinessIntent {
         return result;
     }
 
-    static boolean advice(String s) { return ADVICE.matcher(s).find(); }
-
     static boolean requiresReview(String s) {
         return BUSINESS.matcher(s).find() || DELEGATE_RELAY.matcher(s).find();
     }
@@ -106,7 +102,7 @@ final class BusinessIntent {
     }
 
     static boolean withdrawal(String s) {
-        if (advice(s)) return false;
+        if (Consultation.advice(s)) return false;
         Cancellation intent=cancellation(s);
         if (intent!=Cancellation.NONE && intent!=Cancellation.CANCEL) return false;
         return STOP.matcher(s).find() || CANCEL_REQUEST.matcher(s).find() || REVERSE.matcher(s).find();
@@ -119,7 +115,7 @@ final class BusinessIntent {
         // “别取消，改成三位”仍保留预约并核对改动；“帮我取消，等等，我不取消了”不能继续执行。
         if (cancel==Cancellation.KEEP) return KEEP_ONLY.matcher(s).find() || REVERSE.matcher(s).find()
                 ? Reason.KEEP : null;
-        boolean advice=advice(s);
+        boolean advice=Consultation.advice(s);
         if (!advice && (REVERSE.matcher(s).find() || cancel==Cancellation.CANCEL
                 && ("cancel".equals(transition) || CANCEL_REQUEST.matcher(s).find()))) return Reason.STOP;
         if (!advice && DELEGATE_RELAY.matcher(s).find() && !WRITE.matcher(s).find()) return Reason.RELAY;

@@ -1,8 +1,9 @@
 package com.remond.speechgateway.sip;
 
-import com.remond.speechgateway.config.DirectPolicy;
+import com.remond.speechgateway.diagnostics.signal.CallTrace;
+
+import com.remond.speechgateway.routing.DirectPolicy;
 import com.remond.speechgateway.provider.SpeechBackend;
-import com.remond.speechgateway.provider.openai.SpeechSettings;
 import com.remond.speechgateway.service.SessionCreateCommand;
 import com.remond.speechgateway.sip.relay.RelayClient;
 import java.util.Set;
@@ -17,6 +18,8 @@ import org.springframework.stereotype.Component;
 public final class ActiveCallRoutes implements com.remond.speechgateway.service.BrowserPeer {
     private static final Set<String> SUPPORTED = Set.of("9920", "9921", "9922", "9923", "9924", "9925",
             "9926", "9927", "9930", "9933", "9934", "9940", "9941");
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private CallTrace tracing = CallTrace.OFF;
     private final ManagedPeer managed;
     private final RelayClient relay;
     private final int port;
@@ -38,7 +41,7 @@ public final class ActiveCallRoutes implements com.remond.speechgateway.service.
         relay=identity.isEmpty()?null:new RelayClient(java.nio.file.Path.of(identity));
         if (port < 1024 || port > 65535 || !SUPPORTED.containsAll(routes)
                 || java.util.stream.Stream.concat(routes.stream(),javaRoutes.stream()).anyMatch(id -> policy.route(id) == null
-                || policy.route(id).mode() != SpeechSettings.Mode.EXTERNAL)) {
+                || !policy.route(id).acceptsAgent())) {
             throw new IllegalArgumentException("Expected explicitly enabled local AI extensions");
         }
     }
@@ -54,6 +57,6 @@ public final class ActiveCallRoutes implements com.remond.speechgateway.service.
                 ? new BusinessEpoch(java.nio.file.Path.of("direct-business.ready")) : null;
         boolean standby = request.pairing() != null && request.pairing().startsWith("s-");
         return output -> new ActiveCallPeer(business ? 15980 : port, request.calledNumber(), probe, request.translationLanguages(),
-                request.recordPeer() && !standby && !business, output, business ? null : managed, request.pairing(),protectedSeat,epoch);
+                request.recordPeer() && !standby && !business, output, business ? null : managed, request.pairing(),protectedSeat,epoch,tracing.incoming(request.callId()));
     }
 }

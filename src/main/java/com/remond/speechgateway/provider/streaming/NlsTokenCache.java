@@ -33,6 +33,7 @@ final class NlsTokenCache implements AutoCloseable {
         HttpUtil.setIsHttpDebug(false);
         client = new DefaultAcsClient(profile) {
             @Override
+            @SuppressWarnings("rawtypes") // 上游签名是原始 AcsRequest，改为通配类型无法覆写。
             public void doActionWithIgnoreSSL(AcsRequest request, boolean ignore) {
                 request.setIgnoreSSLCerts(false);
             }

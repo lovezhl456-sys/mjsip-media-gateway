@@ -1,5 +1,7 @@
 package com.remond.speechgateway.provider.atd;
 
+import com.remond.speechgateway.provider.atd.audio.VoiceFusion;
+
 /** 本机低延迟抢占提示。电话侧剔除与近期已送出波形高度一致的回声。 */
 final class NearSpeech {
     private final short[][] recent = new short[24][];
@@ -40,6 +42,10 @@ final class NearSpeech {
     void transmitted(byte[] pcm) { recent[index++ % recent.length] = samples(pcm); }
 
     boolean voiced(byte[] pcm, long end, boolean playing) {
+        return voiced(pcm,end,playing,null);
+    }
+
+    boolean voiced(byte[] pcm,long end,boolean playing,VoiceFusion fusion) {
         short[] v = samples(pcm);
         double power = 0;
         long sum = 0;
@@ -57,7 +63,8 @@ final class NearSpeech {
         reflected=playing && level>=10 && echo(v,power);
         if (!playing && silentFrames>=3 && peak>16 && level<=55 && risingTail(v,sum)) risingAt=end;
         silentFrames=peak<=8 ? Math.min(3,silentFrames+1) : 0;
-        if (sum < v.length*115 || reflected) {
+        boolean positive=fusion==null ? sum>=v.length*115:fusion.voiced(level,crossings);
+        if (!positive || reflected) {
             consecutive = 0;
             return false;
         }

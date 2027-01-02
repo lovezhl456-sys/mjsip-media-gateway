@@ -1,0 +1,113 @@
+diff --git a/codec/g711/src/main/java/org/restcomm/media/core/codec/g711/alaw/EncoderData.java b/codec/g711/src/main/java/org/restcomm/media/core/codec/g711/alaw/EncoderData.java
+--- a/codec/g711/src/main/java/org/restcomm/media/core/codec/g711/alaw/EncoderData.java
++++ b/codec/g711/src/main/java/org/restcomm/media/core/codec/g711/alaw/EncoderData.java
+@@ -41,6 +41,8 @@
+ 		init160_191();
+ 		init192_223();
+ 		init224_255();
++        // -32768 取绝对值超出 short 正值范围，使用负满幅码字。
++        aLawCompressTable[128][0] = 0x2a;
+ 	}
+ 	
+ 	private static void init0_31()
+diff --git a/codec/g711/src/main/java/org/restcomm/media/core/codec/g711/ulaw/EncoderData.java b/codec/g711/src/main/java/org/restcomm/media/core/codec/g711/ulaw/EncoderData.java
+--- a/codec/g711/src/main/java/org/restcomm/media/core/codec/g711/ulaw/EncoderData.java
++++ b/codec/g711/src/main/java/org/restcomm/media/core/codec/g711/ulaw/EncoderData.java
+@@ -41,6 +41,13 @@
+ 		init160_191();
+ 		init192_223();
+ 		init224_255();
++        // 原表在加偏置时发生有符号溢出。按 G.711 满幅端点饱和，保留低电平的原量化边界。
++        for (int sample = 32636; sample <= 32767; sample++) {
++            muLawCompressTable[127][sample & 255] = (byte) 0x80;
++        }
++        for (int sample = -32768; sample <= -32636; sample++) {
++            muLawCompressTable[128][sample & 255] = 0;
++        }
+ 	}
+ 	
+ 	private static void init0_31()
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java b/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/jitter/FixedJitterBuffer.java
+@@ -67,6 +67,8 @@
+     // first received sequence number
+     private long isn = -1;
+     private long latestTimestamp;
++    private long source = -1;
++    private long priorSource = -1;
+ 
+     // allowed jitter
+     private long jitterBufferSize;
+@@ -77,7 +79,6 @@
+ 
+     // packet arrival dead line measured on RTP clock.
+     // initial value equals to infinity
+-    private long droppedInRaw = 0;
+ 
+     // The number of dropped packets
+     private int dropCount;
+@@ -255,6 +256,19 @@
+             }
+         }
+ 
++        long sender = packet.getSyncSource();
++        if (source != sender) {
++            // 上一个 SSRC 的迟到尾包不回切已经交付的新流。
++            if (sender == priorSource) { dropCount++; return; }
++            if (source != -1) {
++                reset();
++                ready.set(false);
++                arrivalDeadLine = Long.MIN_VALUE;
++                isn = -1;
++            }
++            priorSource = source;
++            source = sender;
++        }
+         long timestamp = packet.getTimestamp();
+         if (isn == -1) {
+             latestTimestamp = timestamp;
+@@ -282,13 +296,8 @@
+             }
+             dropCount++;
+ 
+-            // checking if not dropping too much
+-            droppedInRaw++;
+-            if (droppedInRaw == QUEUE_SIZE / 2 || queue.size() == 0) {
+-                arrivalDeadLine = Long.MIN_VALUE;
+-            } else {
+-                return;
+-            }
++            // 队列暂空不代表时钟重启。已经读过的媒体时隙不可再次播放。
++            return;
+         }
+ 
+         Frame f = Memory.allocate(packet.getPayloadLength());
+@@ -307,7 +316,6 @@
+         // make checks only if have packet
+         if (f != null) {
+ 
+-            droppedInRaw = 0;
+ 
+             // find correct position to insert a packet
+             // Frames carry extended timestamps across rollover.
+@@ -317,7 +325,9 @@
+             }
+ 
+             // check for duplicate packet
+-            if (currIndex >= 0 && queue.get(currIndex).getSequenceNumber() == f.getSequenceNumber()) {
++            if (currIndex >= 0 && (queue.get(currIndex).getSequenceNumber() == f.getSequenceNumber()
++                    || queue.get(currIndex).getTimestamp() == f.getTimestamp())) {
++                f.recycle();
+                 return;
+             }
+ 
+@@ -530,7 +540,7 @@
+         this.ready.set(false);
+         arrivalDeadLine = Long.MIN_VALUE;
+         dropCount = 0;
+-        droppedInRaw = 0;
++        source = priorSource = -1;
+         format = null;
+         isn = -1;
+ 

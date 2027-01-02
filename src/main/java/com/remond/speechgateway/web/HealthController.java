@@ -18,6 +18,7 @@ public class HealthController {
         this.gatewayHealth = gatewayHealth;
     }
 
+    /** 读取网关和各组件就绪状态。UP 返回 200，未就绪返回 503。 */
     @GetMapping("/healthz")
     public ResponseEntity<Map<String, Object>> health() {
         Health health = gatewayHealth.health();

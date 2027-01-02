@@ -5,7 +5,7 @@ import struct
 import wave
 from dataclasses import dataclass
 
-from phone_timing import decode
+from phone import decode
 
 RATE = 8000
 RECORD = struct.Struct("<QHI160s")

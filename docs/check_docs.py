@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 import re
 import shutil
+import sys
 import subprocess
 from urllib.parse import unquote, urlsplit
 
@@ -68,7 +69,7 @@ def check_diagram():
 
 def check_examples():
     # 对 Markdown 中的协议示例和命令只解析语法，不运行服务。
-    examples = Counter()
+    examples: Counter[str] = Counter()
     parser = shutil.which('bash')
     for page in [DOCS / 'atd-cascade.md', DOCS / 'playbooks.md', DOCS / 'direct-local.md',
                  DOCS / 'direct-relay.md', DEPLOY / 'README.md', DEPLOY / 'java-control.md', DEPLOY / 'optional-media.md', DEPLOY / 'experience.md',
@@ -90,9 +91,8 @@ def check_examples():
 
 def check_links():
     count = 0
-    pages = [*DOCS.glob('*.md'), *(DOCS / 'verification').glob('*.md'),
-             *ARCH.glob('*.md'), *DEPLOY.glob('*.md')]
-    for page in [*pages, ROOT / 'README.md', ROOT / 'AGENTS.md']:
+    pages = sorted(DOCS.rglob('*.md'))
+    for page in [*pages, ROOT / 'README.md', ROOT / 'AGENTS.md', ROOT / 'CHANGELOG.md']:
         text = page.read_text(encoding='utf-8')
         check(not re.search(r'\\n#{1,6} ', text), f'{page.name} 标题前有未展开的换行符')
         for href in re.findall(r'\]\(([^)\n]+)\)', text):
@@ -111,7 +111,10 @@ def check_deployment():
     guide = (DEPLOY / 'README.md').read_text(encoding='utf-8')
     params = set()
     java = ROOT / 'src/main/java/com/remond/speechgateway/provider/atd/AtdSpeechCall.java'
-    source = java.read_text(encoding='utf-8') if java.is_file() else None
+    features = java.parent / 'TurnFeatures.java'
+    source = features.read_text(encoding='utf-8') if java.is_file() else None
+    if source is not None:
+        check('System.getenv(), Boolean::getBoolean' in source, '每通启动配置未绑定 JVM 参数来源')
     config = (DEPLOY / 'configuration.md').read_text(encoding='utf-8')
     for name in ('p0.args', 'reply.args'):
         check('@docs/deployment/' + name in guide, name + ' 缺少用法')
@@ -119,17 +122,18 @@ def check_deployment():
         check(lines, name + ' 为空')
         for line in lines:
             value = re.fullmatch(r'-D(mjsip\.atd\.[a-zA-Z0-9]+)=true', line)
-            check(value and line not in params, '非法或重复的 JVM 参数 ' + line)
+            if value is None or line in params:
+                raise SystemExit('非法或重复的 JVM 参数 ' + line)
             check('`' + value[1] + '`' in config, '配置索引未说明 ' + line)
             if source is not None:
-                check('"' + value[1] + '"' in source, '中控未读取 ' + line)
+                check('flags.test("' + value[1] + '")' in source, '中控未读取 ' + line)
             params.add(line)
     # 独立选项允许逐个对照。核对入口和索引，并避免它们被现有参数组合隐式打开。
     launch = (DEPLOY / 'java-control.md').read_text(encoding='utf-8')
-    extra = {'firstQuestion': java, 'measuredEnd': java, 'responsivePause': java,
-             'localAck': java, 'contextFocus': java, 'trimFirst': java, 'idleCatchUp': java,
+    extra = {'firstQuestion': features, 'measuredEnd': features, 'responsivePause': features,
+             'localAck': features, 'contextFocus': features, 'trimFirst': features, 'idleCatchUp': java,
              'dualTurn': java.parent / 'TurnMode.java',
-             'dynamicEnd': java.parent / 'QuestionTiming.java',
+             'dynamicEnd': features,
              'bargeGuard': java.parent / 'OverlapFloor.java',
              'previewHead': java.parent / 'control' / 'ReplyController.java',
              'freshTail': java.parent / 'control' / 'JavaSpeechController.java'}
@@ -139,7 +143,8 @@ def check_deployment():
         check(arg not in params, '独立开关进入组合参数 ' + arg)
         check('`' + flag + '`' in config and '`' + arg + '`' in launch, '独立参数缺少配置或启动说明 ' + arg)
         if source is not None:
-            check('Boolean.getBoolean("' + flag + '")' in entry.read_text(encoding='utf-8'), 'Java 未读取 ' + arg)
+            method = 'flags.test' if entry == features else 'Boolean.getBoolean'
+            check(method + '("' + flag + '")' in entry.read_text(encoding='utf-8'), 'Java 未读取 ' + arg)
         params.add(arg)
     # 工程组合独立审核。首问提前准备沿用当前模型与授权，不引入新路由、短答或本机模型开关。
     expected = {'tailCheck','confirmedEnd','measuredEnd','dynamicEnd','previewHead',
@@ -155,5 +160,7 @@ def check_deployment():
 
 if __name__ == '__main__':
     check_examples()
+    for module in ('reference', 'changelog'):
+        subprocess.run([sys.executable, '-B', '-m', 'scripts.contracts.' + module], cwd=ROOT, check=True)
     print(f'文档核验通过，{check_links()} 个仓内链接，'
           f'{check_diagram()} 条架构连线，{check_deployment()} 个 JVM 参数。')

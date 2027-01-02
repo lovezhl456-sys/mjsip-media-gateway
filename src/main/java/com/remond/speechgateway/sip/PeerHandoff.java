@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -16,18 +15,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 两侧各自协商浏览器加密连接，这里仅保存同机普通 SIP/PCMU 内线的定位信息和媒体进度。
  */
 final class PeerHandoff {
-    record Binding(long owner, long revision, int sip, int rtp, int remote,
-                   boolean events, String call, String branch, String tag, int ssrc, long next) {
-        Binding {
-            if (owner <= 0 || revision <= 0 || !validPort(sip) || !validPort(rtp) || !validPort(remote)
-                    || (rtp & 1) != 0 || !UUID.fromString(call).toString().equals(call)
-                    || !branch.matches("z9hG4bK[0-9a-f-]{36}") || !tag.matches("[A-Za-z0-9_.+-]{1,128}")) {
-                throw new IllegalArgumentException("Invalid dialog state");
-            }
-        }
-        private static boolean validPort(int port) { return port >= 1024 && port <= 65534; }
-    }
-
     // 同机两进程中只有一个对端。全机共享退出标志采样，避免每通都高频访问文件。
     private static long seenOwner;
     private static long lastCheck;
@@ -67,10 +54,8 @@ final class PeerHandoff {
         owns = true;
     }
 
-    static final int BIDIRECTIONAL_CLOCK = Long.BYTES + Integer.BYTES;
-
     private int clockBytes() {
-        return "9989".equals(route) ? BIDIRECTIONAL_CLOCK : Long.BYTES;
+        return "9989".equals(route) ? PeerBinding.BIDIRECTIONAL_CLOCK : Long.BYTES;
     }
 
     // 同一批次运行同一包。9989 另存已接收的包号，接管原对话时才读回，其他内线保持原格式。
@@ -89,7 +74,7 @@ final class PeerHandoff {
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
-    Binding read() throws IOException {
+    PeerBinding read() throws IOException {
         var path = folder.resolve("dialog");
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > 512) throw new IOException();
         var field = Files.readString(path, StandardCharsets.US_ASCII).split("\n", -1);
@@ -100,10 +85,10 @@ final class PeerHandoff {
         byte[] bytes = Files.readAllBytes(clock);
         if (bytes.length != clockBytes()) throw new IOException();
         try {
-            var state = new Binding(Long.parseLong(field[1]), Long.parseLong(field[2]), Integer.parseInt(field[3]),
+            var state = new PeerBinding(Long.parseLong(field[1]), Long.parseLong(field[2]), Integer.parseInt(field[3]),
                     Integer.parseInt(field[4]), Integer.parseInt(field[5]), field[6].equals("1"),
                     field[7], field[8], field[9], Integer.parseInt(field[10]), ByteBuffer.wrap(bytes).getLong());
-            if (state.owner == ProcessHandle.current().pid()) throw new IOException();
+            if (state.owner() == ProcessHandle.current().pid()) throw new IOException();
             return state;
         } catch (IllegalArgumentException malformed) {
             throw new IOException("Invalid transfer descriptor");
@@ -111,11 +96,11 @@ final class PeerHandoff {
     }
 
     // 启用兜底释放时，存活的备用连接从等待到完成独占认领一直保护原端口租约。
-    Binding awaitGuarded(Binding first, AtomicBoolean closing) throws IOException, InterruptedException {
+    PeerBinding awaitGuarded(PeerBinding first, AtomicBoolean closing) throws IOException, InterruptedException {
         return awaitGuarded(first,closing,null);
     }
 
-    Binding awaitGuarded(Binding first, AtomicBoolean closing, Runnable pump) throws IOException, InterruptedException {
+    PeerBinding awaitGuarded(PeerBinding first, AtomicBoolean closing, Runnable pump) throws IOException, InterruptedException {
         try (var lease = openLease(first); var lock = lease.tryLock()) {
             if (lock == null) throw new IOException("Peer lease in use");
             return awaitExit(first,closing,pump);
@@ -124,21 +109,21 @@ final class PeerHandoff {
         }
     }
 
-    FileChannel openLease(Binding binding) throws IOException {
-        if (!standby || !PeerSockets.validGroup(binding)) throw new IOException("Incorrect local port group");
-        Path lease=root.resolve("ports-"+binding.rtp);
+    FileChannel openLease(PeerBinding binding) throws IOException {
+        if (!standby || !binding.validGroup()) throw new IOException("Incorrect local port group");
+        Path lease=root.resolve("ports-"+binding.rtp());
         if (!Files.isRegularFile(lease,LinkOption.NOFOLLOW_LINKS) || Files.size(lease)>96
                 || !Files.readString(lease,StandardCharsets.US_ASCII).equals(folder.getFileName().toString()))
             throw new IOException("Unexpected lease");
         return FileChannel.open(lease,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
     }
 
-    Binding awaitExit(Binding first, AtomicBoolean closing) throws IOException, InterruptedException {
+    PeerBinding awaitExit(PeerBinding first, AtomicBoolean closing) throws IOException, InterruptedException {
         return awaitExit(first,closing,null);
     }
 
-    private Binding awaitExit(Binding first, AtomicBoolean closing, Runnable pump) throws IOException, InterruptedException {
-        Path dead = root.resolve("exited-" + first.owner);
+    private PeerBinding awaitExit(PeerBinding first, AtomicBoolean closing, Runnable pump) throws IOException, InterruptedException {
+        Path dead = root.resolve("exited-" + first.owner());
         long checkAt = 0;
         while (!closing.get()) {
             long now = System.nanoTime();
@@ -146,10 +131,10 @@ final class PeerHandoff {
                 if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return null;
                 checkAt = now;
             }
-            if (gone(first.owner, dead)) {
+            if (gone(first.owner(), dead)) {
                 var current = read();
-                if (current.owner != first.owner) throw new IOException();
-                claim(current.owner);
+                if (current.owner() != first.owner()) throw new IOException();
+                claim(current.owner());
                 return current;
             }
             if (pump != null) pump.run();

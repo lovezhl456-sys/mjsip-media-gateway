@@ -98,7 +98,7 @@ class CascadeSpeechCallTest {
         } finally {
             releaseFixture.countDown();
             calls.forEach(SpeechBackend::close);
-            factory.stop();
+            factory.close();
         }
     }
 

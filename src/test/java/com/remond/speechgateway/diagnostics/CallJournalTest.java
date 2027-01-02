@@ -50,6 +50,21 @@ class CallJournalTest {
         assertFalse(DiagnosticController.local(r));
     }
 
+    @Test void preservesOneWholeMediaSnapshotWithoutIncreasingOtherLimits() {
+        var call = CallJournal.inMemory();
+        var fields = new HashMap<String,Long>();
+        try (var engine = com.remond.speechgateway.media.engine.PacketEngine.narrow(0, 20)) {
+            fields.putAll(engine.metrics());
+        }
+        fields.put("outputSamples", 400L);
+        fields.put("nearFullScale", 5L);
+        call.event("audio_quality", 0, -1, "", fields);
+        call.event("media_summary", 0, -1, "", fields);
+        var events = new ObjectMapper().valueToTree(call.snapshot().get("events"));
+        assertEquals(fields.size(), events.get(0).get("data").size());
+        assertEquals(32, events.get(1).get("data").size());
+    }
+
     @Test void textAndFieldsAreLimitedAndSanitized() throws Exception {
         var call=CallJournal.inMemory();
         String ledger=UUID.randomUUID().toString();

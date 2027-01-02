@@ -1,5 +1,7 @@
 package com.remond.speechgateway.sip;
 
+import com.remond.speechgateway.diagnostics.signal.CallTrace;
+
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -12,6 +14,7 @@ import org.mjsip.sip.message.SipMessage;
 /** 单个已连接的回环 UDP 对端。只在所属呼叫线程上收发，拒绝重定向及跨对话消息。 */
 class LoopbackDialog {
     static long now() { return System.nanoTime() / 1_000_000; }
+    CallTrace.Leg trace = CallTrace.Leg.OFF;
     final DatagramSocket socket;
     final String call;
     final String branch;
@@ -26,7 +29,7 @@ class LoopbackDialog {
         this(socket,number,port,null);
     }
 
-    LoopbackDialog(DatagramSocket socket, String number, int port, PeerHandoff.Binding saved) {
+    LoopbackDialog(DatagramSocket socket, String number, int port, PeerBinding saved) {
         this.call = saved == null ? UUID.randomUUID().toString() : saved.call();
         this.branch = saved == null ? "z9hG4bK" + UUID.randomUUID() : saved.branch();
         this.remoteTag = saved == null ? null : saved.tag();
@@ -49,6 +52,7 @@ class LoopbackDialog {
     void send(String data) throws IOException {
         byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
         socket.send(new DatagramPacket(bytes, bytes.length));
+        trace.text("out",data);
     }
 
     SipMessage receive() throws IOException {
@@ -57,6 +61,7 @@ class LoopbackDialog {
             socket.receive(input);
             var m = new SipMessage(new String(input.getData(), 0, input.getLength(), StandardCharsets.UTF_8));
             if (!call.equals(m.getCallIdHeader().getCallId())) return null;
+            trace.signal("in",m);
             if (m.isResponse()) {
                 if (!call.equals(m.getFromHeader().getTag())) return null;
                 if (m.getCSeqHeader().getMethod().equals("INVITE") && m.getCSeqHeader().getSequenceNumber() == 1

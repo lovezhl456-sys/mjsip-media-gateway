@@ -1,0 +1,16 @@
+[package]
+name = "mjsip-media-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+anyhow = "=1.0.105"
+audio-codec = { version = "=0.4.14", default-features = false, features = ["std", "plc", "g729"] }
+fearless_simd = "=1.3.0"
+realfft = "=3.5.1"
+sonora-agc2 = "=0.2.0"
+mjsip-uplink-denoise = { path = "../uplink-denoise" }

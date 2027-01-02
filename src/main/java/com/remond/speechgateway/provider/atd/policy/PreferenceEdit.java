@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.policy;
 
+import com.remond.speechgateway.provider.atd.policy.language.Consultation;
 import java.util.regex.Pattern;
 
 /**
@@ -136,7 +137,7 @@ public record PreferenceEdit(Kind kind,String field,String period,String withdra
 
     public static PreferenceEdit parse(String text) {
         if (text.length()>144) return NONE;
-        String target=ConversationFocus.cancelledTarget(text);
+        String target=Consultation.cancelledTarget(text);
         if (!target.isBlank()) return new PreferenceEdit(Kind.QUESTION,"","",target);
         if (hypothetical(text)) return new PreferenceEdit(Kind.QUESTION,"","");
         String s=normalize(text);

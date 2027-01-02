@@ -1,10 +1,9 @@
 package com.remond.speechgateway.direct;
 
-import com.remond.speechgateway.config.DirectPolicy;
+import com.remond.speechgateway.routing.DirectPolicy;
 import com.remond.speechgateway.sip.ManagedPeer;
 import com.remond.speechgateway.config.GatewayProperties;
-import com.remond.speechgateway.config.SipRoutingProperties;
-import com.remond.speechgateway.domain.Codec;
+import com.remond.speechgateway.routing.SipRoutingProperties;
 import com.remond.speechgateway.domain.TranslationLanguages;
 import com.remond.speechgateway.domain.SpeechStatus;
 import com.remond.speechgateway.media.webrtc.WebRtcOffer;
@@ -66,11 +65,13 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
 
     @Override public List<String> getSubProtocols() { return List.of("sip"); }
 
+    /** 浏览器直连 SIP，协商 sip 子协议。两个地址进入同一处理器，来源须在配置名单中。 */
     @Override public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(this, "/direct/sip", "/mjsip-call-test/sip")
                 .setAllowedOrigins(policy.origins().toArray(String[]::new));
     }
 
+    /** 读取直连服务能力与坐席状态。仅在启用直连时注册。 */
     @GetMapping("/direct/status")
     public Map<String, Object> status() {
         Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
@@ -88,6 +89,7 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
                 }
             }
         }
+        snapshot.put("ice",policy.ice().capabilities());
         snapshot.put("collectorPort", policy.collectorPort());
         snapshot.put("assistance", control != null && !control.assistanceSeat().isEmpty());
         if (control != null && control.assistanceSeats()>1) snapshot.put("assistanceSeats",control.assistanceSeats());
@@ -103,6 +105,7 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
     }
 
     // 仅凭本通 INVITE 的随机口令控制自身，不向拨测页开放管理员或跨话路控制权。
+    /** 用当前通话授权查询状态、加入或离开协助，受保护坐席可处理预约和恢复。可按 after 等待状态变化。 */
     @PostMapping("/direct/help/{action}")
     public Object assist(@RequestHeader("Authorization") String bearer, @PathVariable String action,
             @RequestParam(value="after", required=false) String after,
@@ -161,11 +164,16 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
                 + "Content-Length: " + body.getBytes(StandardCharsets.UTF_8).length + "\r\n\r\n" + body;
     }
 
-    private static void send(WebSocketSession ws, SipMessage r, String code, String tag) throws IOException {
-        ws.sendMessage(new TextMessage(response(r, code, tag, "")));
+    private void write(WebSocketSession ws,String data) throws IOException {
+        ws.sendMessage(new TextMessage(data));
+        sessions.tracing().text("webrtc","out",data);
     }
 
-    private static void endDialog(Dialog d) throws IOException {
+    private void send(WebSocketSession ws, SipMessage r, String code, String tag) throws IOException {
+        write(ws,response(r, code, tag, ""));
+    }
+
+    private void endDialog(Dialog d) throws IOException {
         if (!d.answered || !d.request.hasContactHeader()) {
             d.ws.close(CloseStatus.SESSION_NOT_RELIABLE);
             return;
@@ -176,7 +184,7 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
                 + "\r\nFrom: " + d.request.getToHeader().getValue() + ";tag=" + d.tag
                 + "\r\nTo: " + d.request.getFromHeader().getValue() + "\r\nCall-ID: " + d.id
                 + "\r\nCSeq: 1 BYE\r\nMax-Forwards: 1\r\nContent-Length: 0\r\n\r\n";
-        d.ws.sendMessage(new TextMessage(bye));
+        write(d.ws,bye);
     }
 
     @Override protected void handleTextMessage(WebSocketSession ws, TextMessage message) throws IOException {
@@ -192,6 +200,7 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
     }
 
     private void handle(WebSocketSession ws, SipMessage r) throws IOException {
+        sessions.tracing().signal("webrtc","in",r);
         if (!r.isRequest()) return;
         var method = r.getRequestLine().getMethod();
         var id = r.getCallIdHeader().getCallId();
@@ -208,7 +217,7 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
             case "OPTIONS" -> send(ws, r, "200 OK", tag);
             case "INVITE" -> {
                 if (r.getToHeader().hasTag()) send(ws, r, "488 No Reinvite", tag);
-                else if (matches && d.seq == seq) ws.sendMessage(new TextMessage(d.response));
+                else if (matches && d.seq == seq) write(ws,d.response);
                 else if (d != null) send(ws, r, "486 Busy Here", tag);
                 else invite(ws, r, id, from, seq, tag);
             }
@@ -257,6 +266,7 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
             send(ws, r, "404 No Route", tag);
             return;
         }
+        var mediaPolicy=sessions.mediaPolicy(pickup==null?number:pickup.number(),"webrtc");
         WebRtcOffer offer;
         TranslationLanguages languages;
         try {
@@ -264,7 +274,8 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
             languages = selection == null || selection.getValue().isBlank()
                     ? null : TranslationLanguages.fromSipHeader(selection.getValue());
             if (!r.hasBody() || !"application/sdp".equalsIgnoreCase(r.getBodyType())) throw new IllegalArgumentException();
-            offer = WebRtcOffer.parse(r.getStringBody(), policy.certificate(), policy.key());
+            offer = WebRtcOffer.parse(r.getStringBody(), policy.certificate(), policy.key(),
+                    mediaPolicy==null || mediaPolicy.effective().extended()).withCandidate(policy.ice().candidate());
         } catch (IllegalArgumentException error) {
             send(ws, r, "488 Not Acceptable Here", tag);
             return;
@@ -282,12 +293,13 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
         if (recording == null && policy.collectorPort() == 19391) recording = r.getHeader("X-Mjsip-Record");
         boolean recordPeer = recording != null && "yes".equals(recording.getValue().trim())
                 && name.matches("probe-[a-f0-9]{32}");
-        var command = new SessionCreateCommand(name.matches("probe-[a-f0-9]{32}") ? name : null, id,
-                "webrtc:127.0.0.1", Codec.parse(offer.codec()),
+        var speech = new SessionCreateCommand.SpeechRoute(pickup == null ? number : pickup.number(),
                 route.sampleRate() == null ? properties.agent().sampleRate() : route.sampleRate(),
-                offer.codecView(), languages, pickup == null ? number : pickup.number(), route.uplinkDenoise(), offer, recordPeer, pairing);
+                languages, route.uplinkDenoise());
+        var command = SessionCreateCommand.webRtc(name.matches("probe-[a-f0-9]{32}") ? name : null, id,
+                offer, speech, recordPeer, pairing).withPolicy(mediaPolicy);
         String trying = response(r, "100 Trying", "", "");
-        ws.sendMessage(new TextMessage(trying));
+        write(ws,trying);
         try {
             var setup = sessions.beginSipSession(command);
             var d = new Dialog(ws, r, id, from, seq, tag, route, setup, trying);
@@ -325,7 +337,7 @@ public final class BrowserSip extends TextWebSocketHandler implements WebSocketC
                         release(d);
                     } else if (s != null && s.speechStatus().state() != SpeechStatus.State.CONNECTING) {
                         d.response = response(d.request, "200 OK", d.tag, s.sdpAnswer());
-                        d.ws.sendMessage(new TextMessage(d.response));
+                        write(d.ws,d.response);
                         d.sent = true;
                         d.deadline = now + TimeUnit.SECONDS.toNanos(6);
                     }

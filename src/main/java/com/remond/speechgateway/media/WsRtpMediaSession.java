@@ -1,5 +1,7 @@
 package com.remond.speechgateway.media;
 
+import com.remond.speechgateway.media.engine.G711;
+
 import com.remond.voicetest.MediaOffer;
 import com.remond.voicetest.RtpStream;
 import com.remond.voicetest.VoiceWriter;
@@ -33,6 +35,21 @@ public final class WsRtpMediaSession implements MediaSessionPort {
         this.answer = offer.answer();
         this.writer = writer;
         incoming = new RtpStream(offer.payloadType());
+    }
+
+    private com.remond.speechgateway.media.dsp.AcousticProcessor.Mode front =
+            com.remond.speechgateway.media.dsp.AcousticProcessor.Mode.configured();
+    @Override public com.remond.speechgateway.media.dsp.AcousticProcessor.Mode frontend() {return front;}
+    public void configure(int frames, String mode) {
+        front=com.remond.speechgateway.media.dsp.AcousticProcessor.Mode.valueOf(mode.toUpperCase(java.util.Locale.ROOT));
+        configure(frames);
+    }
+    @Override public java.util.Map<String,Long> audioMetrics() {
+        return java.util.Map.of("payloadType",(long)offer.payloadType(),"clockRate",8000L,"pcmRate",8000L,
+                "arrived",received,"wsSkipped",skipped(),"wsDiscarded",discarded());
+    }
+    public void configure(int frames) {
+        if (frames!=3) writer.signal("{\"type\":\"buffer\",\"frames\":"+frames+"}");
     }
 
     public MediaOffer offer() { return offer; }

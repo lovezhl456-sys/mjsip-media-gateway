@@ -35,6 +35,10 @@ PATCHES=(
   udp-receive-lifecycle
   rtp-g711-overflow
   rtp-idle-recovery
+  g711-endpoints
+  audio-engine
+  wideband
+  udp-batch
 )
 WORK_ROOT=""
 SOURCE_STATUS_BEFORE=""

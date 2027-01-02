@@ -24,7 +24,7 @@ enum PreferenceCoverage {
             +"(?:的)?(?:日期|时间|人数|座位|位置|桌位)?(?:的)?(?:修改|更改|改动|调整|变化)"
             +"(?:(?:别的|其余|其他)(?:都)?(?:不动|照旧|保留|不变))?$");
 
-    PreferenceCoverage next(String text,long version,Map<String,TaskState.Slot> actual,PreferenceEdit.Kind operation) {
+    PreferenceCoverage next(String text,long version,Map<String,TaskSlot> actual,PreferenceEdit.Kind operation) {
         if (text.length()>96 || !actual.containsKey("day") || !actual.containsKey("time") || actual.size()<3)
             return UNKNOWN;
         String s=text.replaceAll("[\\s，,、。；;！!]","");
@@ -41,7 +41,7 @@ enum PreferenceCoverage {
         return PreferenceEdit.readback(s) || consumed(s,cursor,actual,false) ? READBACK : UNKNOWN;
     }
 
-    private static boolean consumed(String text,int cursor,Map<String,TaskState.Slot> fields,boolean first) {
+    private static boolean consumed(String text,int cursor,Map<String,TaskSlot> fields,boolean first) {
         var seen=new HashSet<String>();
         while (cursor<text.length()) {
             String key="";

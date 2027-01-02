@@ -31,6 +31,70 @@ class DatagramCloseTest {
     }
 
     @Test
+    void nonblockingPollCatchesUpWithoutLettingOneSocketMonopolizeTheSelector() throws Exception {
+        var receiver=new Receiver(protocol);
+        var transport=mock(DatagramChannel.class);
+        var count=new java.util.concurrent.atomic.AtomicInteger();
+        // 明确预置九个已就绪的数据报。发送完成不保证操作系统已经把九包都交给接收线程。
+        when(transport.isOpen()).thenReturn(true);
+        when(transport.isBlocking()).thenReturn(false);
+        when(transport.isConnected()).thenReturn(true);
+        when(transport.getLocalAddress()).thenReturn(LOCAL);
+        when(transport.getRemoteAddress()).thenReturn(LOCAL);
+        when(transport.receive(any())).thenAnswer(call -> {
+            if(count.get()>=9) return null;
+            call.getArgument(0,ByteBuffer.class).put((byte)count.get());
+            return LOCAL;
+        });
+        receiver.open(transport);
+        when(protocol.canHandle(any(byte[].class))).thenReturn(true);
+        when(protocol.handle(any(),anyInt(),anyInt(),any(),any())).thenAnswer(call -> {
+            assertThat(call.getArgument(0,byte[].class)[0]).isEqualTo((byte)count.getAndIncrement());
+            return null;
+        });
+        receiver.receive();
+        assertThat(count.get()).isEqualTo(6);
+        receiver.receive();
+        assertThat(count.get()).isEqualTo(9);
+        receiver.receive();
+        assertThat(count.get()).isEqualTo(9);
+    }
+
+    @Test
+    void realDatagramsKeepOrderEvenWhenTheKernelDeliversTheBurstInParts() throws Exception {
+        var receiver=new Receiver(protocol);
+        var count=new java.util.concurrent.atomic.AtomicInteger();
+        try(var sender=DatagramChannel.open();var socket=DatagramChannel.open()) {
+            sender.bind(LOCAL);
+            socket.bind(LOCAL);
+            socket.configureBlocking(false);
+            socket.connect(sender.getLocalAddress());
+            receiver.open(socket);
+            when(protocol.canHandle(any(byte[].class))).thenReturn(true);
+            when(protocol.handle(any(),anyInt(),anyInt(),any(),any())).thenAnswer(invocation -> {
+                assertThat(invocation.getArgument(0,byte[].class)[0]).isEqualTo((byte)count.getAndIncrement());
+                return null;
+            });
+            try(var selector=java.nio.channels.Selector.open()) {
+                socket.register(selector,java.nio.channels.SelectionKey.OP_READ);
+                for(int i=0;i<9;i++)
+                    assertThat(sender.send(ByteBuffer.wrap(new byte[]{(byte)i}),socket.getLocalAddress())).isOne();
+                long start=System.nanoTime();
+                while(count.get()<9 && System.nanoTime()-start<2_000_000_000L) {
+                    if(selector.select(50)==0) continue;
+                    selector.selectedKeys().clear();
+                    int before=count.get();
+                    receiver.receive();
+                    assertThat(count.get()-before).isBetween(1,6);
+                }
+            }
+            assertThat(count.get()).isEqualTo(9);
+            receiver.receive();
+            assertThat(count.get()).isEqualTo(9);
+        }
+    }
+
+    @Test
     void hangupBetweenPacketReadAndAddressLookupDoesNotDispatchTheLastDatagram() throws Exception {
         var receiver = new Receiver(protocol);
         try (var sender = DatagramChannel.open(); var socket = DatagramChannel.open()) {

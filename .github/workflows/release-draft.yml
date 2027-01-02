@@ -1,0 +1,33 @@
+name: Prepare public release notes
+on:
+  push:
+    tags: ['v20*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-draft:
+    if: github.repository == 'lovezhl456-sys/mjsip-media-gateway'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build draft only from public history
+        run: |
+          args=()
+          if [ "$GITHUB_REF_TYPE" = tag ]; then args+=(--until "$GITHUB_REF_NAME"); fi
+          python -B -m scripts.contracts.changelog --from-public . --write "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: changelog-review
+          path: |
+            CHANGELOG.md
+            docs/releases/public.json
+            console/guides/releases.js
+          if-no-files-found: error

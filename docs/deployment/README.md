@@ -1,5 +1,9 @@
 # Java 中控与 Fish ATD 部署
 
+确认基础语音栈时先走[临时分机回环](../guides/quickstart.md)。第三方语音后端使用[独立 JAR 和显式绑定](../guides/provider.md)。日常启动沿用原有内置模式，首次回环不启动日常程序。
+
+[通话控制](../operations.md)使用本机私有目录和五个精确代理入口。网页拨测开启时可执行[双频媒体自检](../architecture/transport.md#webrtc-自检)。发布时核对控制台脚本、Java 包和路由。保留[网页清单、静态包与回退步骤](../releases/README.md#网站版本与回退)，按摘要核对实际站点，单独保留归档。转人工依赖已配置的直连坐席。
+
 [隔离剧本入口](../playbooks.md)使用现有 Java 控制服务。启动脚本设置 `MJSIP_PLAYBOOK_DIR` 后增加 9988。管理目录须为本机私有绝对路径，与站点和只读发布包分开。仅转人工要求额外启用直连扩展。恢复原程序时保留版本目录。
 
 [网页语音测试](voice-test.md)说明如何发布拨号面板、升级同源 WebSocket，以及如何从实际接听和浏览器渲染回执判断通话状态。
@@ -52,6 +56,8 @@ flowchart TB
 **模型约束。** 配套 `local_mac/cascade/launch.py` 会检查服务返回 `model=deepseek-flash` 且 `thinking=false`。外部服务需与该适配器匹配。更换提供方还涉及协议、模型绑定、用量记录和健康检查，仅更换密钥不足以改变协议。语音留在本机，外发内容可能包含识别文字、历史、用户指令及结构化约束。
 
 ## 制品和依赖
+
+选择[原生媒体扩展](optional-media.md#实时媒体扩展)时使用 `-Pmedia-engine`，核对随包库摘要、架构和协商结果。仅修改 JVM 参数不会给基础包安装编解码器。受管 `experience` 会在包含扩展库时额外选择自适应接收、扩展编码和均衡声学处理，既有话轮参数仍从 `experience.args` 读取。
 
 使用 JDK 21、配套 Java 工程、Bash、本机 Python 与已安装的 Mac 模型环境。基础构建顺序见[项目首页](../../README.md)。基础工程和带 `atd-cascade` 的扩展实现需要区分。没有配套类时，标准构建不能凭参数开启扩展功能。
 

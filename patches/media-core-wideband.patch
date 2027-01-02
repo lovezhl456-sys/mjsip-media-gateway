@@ -1,0 +1,37 @@
+diff --git a/sdp/src/main/java/org/restcomm/media/core/sdp/format/AVProfile.java b/sdp/src/main/java/org/restcomm/media/core/sdp/format/AVProfile.java
+--- a/sdp/src/main/java/org/restcomm/media/core/sdp/format/AVProfile.java
++++ b/sdp/src/main/java/org/restcomm/media/core/sdp/format/AVProfile.java
+@@ -49,6 +49,8 @@
+     private final static RTPFormat pcmu = new RTPFormat(0, FormatFactory.createAudioFormat("pcmu", 8000, 8, 1), 8000);
+     private final static RTPFormat pcma = new RTPFormat(8, FormatFactory.createAudioFormat("pcma", 8000, 8, 1), 8000);
+     private final static RTPFormat gsm = new RTPFormat(3, FormatFactory.createAudioFormat("gsm", 8000), 8000);
++    // RFC 3551：G.722 的采样率为 16 kHz，RTP 时钟仍为 8 kHz。
++    private final static RTPFormat g722 = new RTPFormat(9, FormatFactory.createAudioFormat("g722", 16000, 16, 1), 8000);
+     private final static RTPFormat g729 = new RTPFormat(18, FormatFactory.createAudioFormat("g729", 8000), 8000);
+     private final static RTPFormat l16 = new RTPFormat(97, FormatFactory.createAudioFormat("l16", 8000, 16, 1), 8000);    
+     private final static RTPFormat dtmf = new RTPFormat(telephoneEventsID, telephoneEvent, 8000);
+@@ -64,6 +66,7 @@
+         audio.add(pcma);
+         audio.add(pcmu);
+         audio.add(gsm);
++        audio.add(g722);
+         audio.add(g729);
+         audio.add(l16);
+         audio.add(ilbc);
+diff --git a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/MediaChannel.java b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/MediaChannel.java
+--- a/rtp/src/main/java/org/restcomm/media/core/rtp/channels/MediaChannel.java
++++ b/rtp/src/main/java/org/restcomm/media/core/rtp/channels/MediaChannel.java
+@@ -658,9 +658,11 @@
+ 					final RTPFormat staticFormat = AVProfile.getFormat(codecName);
+ 
+ 					// Check if code is supported
+-					final boolean supported = staticFormat != null && staticFormat.getClockRate() == codecSdp.getClockRate();
++					final boolean wideEvent = staticFormat != null && codecName.equalsIgnoreCase("telephone-event")
++                            && codecSdp.getClockRate() == 48000;
++                    final boolean supported = wideEvent || staticFormat != null && staticFormat.getClockRate() == codecSdp.getClockRate();
+ 					if(supported) {
+-						format = new RTPFormat(payloadTypeInt, staticFormat.getFormat(), staticFormat.getClockRate());
++						format = new RTPFormat(payloadTypeInt, staticFormat.getFormat(), codecSdp.getClockRate());
+ 					} else {
+ 						format = null;
+ 					}

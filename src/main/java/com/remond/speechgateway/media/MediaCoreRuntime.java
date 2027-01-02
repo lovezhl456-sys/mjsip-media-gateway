@@ -1,6 +1,11 @@
 package com.remond.speechgateway.media;
 
 import com.remond.speechgateway.media.webrtc.WebRtcChannels;
+import com.remond.speechgateway.media.engine.PacketEngine;
+import com.remond.speechgateway.media.dsp.NativeCodec;
+import com.remond.speechgateway.media.dsp.NativeMedia;
+import com.remond.speechgateway.domain.Codec;
+import com.remond.speechgateway.domain.CodecProfile;
 import com.remond.speechgateway.config.GatewayProperties;
 import com.remond.speechgateway.config.RecordingProperties;
 import com.remond.speechgateway.support.CleanupAccumulator;
@@ -71,9 +76,9 @@ public class MediaCoreRuntime implements MediaRuntimePort, SmartLifecycle {
     private int nextShard;
     private CompletableFuture<Void> recordingDrain;
 
-    record Shard(PriorityQueueScheduler scheduler, MediaChannelProvider provider, AtomicInteger occupied,
+    record Shard(PriorityQueueScheduler scheduler, java.util.function.IntFunction<MediaChannelProvider> provider, AtomicInteger occupied,
             AtomicInteger closing, AtomicLong lastOutput) {
-        Shard(PriorityQueueScheduler scheduler, MediaChannelProvider provider, AtomicLong lastOutput) {
+        Shard(PriorityQueueScheduler scheduler, java.util.function.IntFunction<MediaChannelProvider> provider, AtomicLong lastOutput) {
             this(scheduler, provider, new AtomicInteger(), new AtomicInteger(), lastOutput);
         }
 
@@ -123,9 +128,12 @@ public class MediaCoreRuntime implements MediaRuntimePort, SmartLifecycle {
         udpPollProgress = new UdpPollProgress(serviceScheduler);
         udpManager.setPollObserver(metrics.udpObserver(udpPollProgress::recordPoll));
 
-        RTPFormats formats = new RTPFormats(3);
+        RTPFormats formats = new RTPFormats(6);
         formats.add(AVProfile.audio.find(0).clone());
         formats.add(AVProfile.audio.find(8).clone());
+        if (NativeMedia.extended()) {
+            for (int pt:new int[]{9,18,111}) formats.add(AVProfile.audio.find(pt).clone());
+        }
         formats.add(AVProfile.audio.find(AVProfile.telephoneEventsID).clone());
 
         // 明文 RTP 仍被旧 RtpChannel 强制要求一个 provider；未启用 DTLS 时不会加载证书。
@@ -150,10 +158,13 @@ public class MediaCoreRuntime implements MediaRuntimePort, SmartLifecycle {
             PriorityQueueScheduler scheduler = new PriorityQueueScheduler(new WallClock(),
                     workerShare(cpu * 2, count, index), workerShare(Math.max(1, cpu / 2), count, index),
                     "media-shard-" + index, metrics.schedulerObserver(index, lastOutput));
-            ChannelsManager manager = new ChannelsManager(udpManager, formats, plainRtpProvider);
-            manager.setScheduler(scheduler);
-            manager.setJitterBufferSize(media.jitterBufferMs());
-            configured.add(new Shard(scheduler, new MediaChannelProvider(manager, dspFactory), lastOutput));
+            var providers=new java.util.concurrent.ConcurrentHashMap<Integer,MediaChannelProvider>();
+            configured.add(new Shard(scheduler, size->providers.computeIfAbsent(size, ms->{
+                ChannelsManager manager=new ChannelsManager(udpManager,formats,plainRtpProvider);
+                manager.setScheduler(scheduler);
+                manager.setJitterBufferSize(ms);
+                return new MediaChannelProvider(manager,dspFactory);
+            }),lastOutput));
         }
         shards = List.copyOf(configured);
         nextShard = 0;
@@ -289,11 +300,13 @@ public class MediaCoreRuntime implements MediaRuntimePort, SmartLifecycle {
         Shard shard = reserveShard();
         AudioChannel channel = null;
         CallRecording capture = null;
+        PacketEngine engine = null;
         boolean success = false;
         try {
             var rtc = specification.webRtc();
-            channel = rtc == null ? shard.provider().provideAudioChannel()
-                    : WebRtcChannels.create(rtc, udpManager, shard.scheduler(), properties.media().jitterBufferMs());
+            int ms=specification.jitterMs()==null?properties.media().jitterBufferMs():specification.jitterMs();
+            channel = rtc == null ? shard.provider().apply(ms).provideAudioChannel()
+                    : WebRtcChannels.create(rtc, udpManager, shard.scheduler(), ms);
 
             channel.open();
             // Media Core 在 CNAME 为空时会生成不完整的 a=ssrc 行；固定为安全、可复现的值。
@@ -306,7 +319,7 @@ public class MediaCoreRuntime implements MediaRuntimePort, SmartLifecycle {
             }
             channel.negotiateFormats(remoteAudio);
             if (!channel.containsNegotiatedFormats()) {
-                throw new IllegalArgumentException("SDP 没有可协商的 PCMU/PCMA");
+                throw new IllegalArgumentException("SDP 没有可协商的音频");
             }
             String answer;
             if (rtc != null) {
@@ -326,10 +339,34 @@ public class MediaCoreRuntime implements MediaRuntimePort, SmartLifecycle {
                         properties.media().advertiseAddress(),
                         channel).toString().replace("\n", "\r\n");
             }
+            var negotiated=channel.getNegotiatedFormats().toArray();
+            var speech=java.util.Arrays.stream(negotiated)
+                    .filter(f -> !AVProfile.isDtmf(f)).findFirst().orElseThrow();
+            Codec selected=Codec.parse(speech.getFormat().getName().toString());
+            if (selected.extension()) {
+                if (!NativeMedia.extended() || !specification.policy().extended()) throw new IllegalArgumentException("扩展编码未就绪");
+                var parameters=remoteAudio.getFormat(speech.getID());
+                String opts=parameters==null || parameters.getParameters()==null ? null : parameters.getParameters().getParams();
+                CodecProfile profile=rtc==null?CodecProfile.of(selected,speech.getID(),opts):rtc.format();
+                engine=new PacketEngine(new NativeCodec(profile),ms,System::nanoTime,specification.policy().adaptive());
+                channel.setAudioEngine(engine);
+                if (rtc==null && !profile.parameters(true).isEmpty()) {
+                    String prefix="a=fmtp:"+profile.pt()+" ";
+                    answer=answer.lines().filter(l -> !l.startsWith(prefix)).collect(java.util.stream.Collectors.joining("\r\n"))
+                            +"\r\n"+profile.parameters(true)+"\r\n";
+                }
+            } else if (specification.policy().adaptive() || remoteAudio.getPtime()!=null && remoteAudio.getPtime().getTime()!=20) {
+                var formats = channel.getNegotiatedFormats();
+                int pt = formats.find(0)!=null ? 0 : formats.find(8)!=null ? 8 : -1;
+                if (pt>=0) {
+                    engine = PacketEngine.narrow(pt,ms,specification.policy().adaptive());
+                    channel.setAudioEngine(engine);
+                }
+            }
             int componentId = componentIds.getAndAdd(10);
             MediaCoreSession[] holder = new MediaCoreSession[1];
             if (prepared != null) {
-                capture = prepared.start(this::trackRecording);
+                capture = prepared.start(this::trackRecording,selected.pcmRate());
             }
             MediaCoreSession session = new MediaCoreSession(
                     channel,
@@ -347,7 +384,13 @@ public class MediaCoreRuntime implements MediaRuntimePort, SmartLifecycle {
                     metrics::callbackStarted,
                     callbackDropRecorder,
                     playbackDropRecorder,
-                    capture);
+                    capture,engine,specification.policy().frontend(),speech.getID());
+            if (rtc==null && !remoteAudio.isRtcpMux()) {
+                session.initialPeer(new com.remond.speechgateway.media.rtp.RtpEndpoint(
+                        remoteAudio.getConnection().getAddress(),remoteAudio.getPort(),
+                        remoteAudio.getPtime()==null?20:remoteAudio.getPtime().getTime(),
+                        com.remond.speechgateway.media.rtp.RtpEndpoint.Direction.DUPLEX),ms);
+            }
             if (rtc == null && "127.0.0.1".equals(remoteAudio.getConnection().getAddress()))
                 session.enableLocalDownlink(specification.sessionId(), remoteAudio.getPort());
             holder[0] = session;
@@ -366,6 +409,7 @@ public class MediaCoreRuntime implements MediaRuntimePort, SmartLifecycle {
             throw new IllegalArgumentException("无法建立 Media Core RTP 会话", e);
         } finally {
             if (!success) {
+                if (engine != null) engine.close();
                 if (capture != null) {
                     capture.close();
                 }

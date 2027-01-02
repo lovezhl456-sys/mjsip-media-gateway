@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from atd.fixture import ROOT, HOST
@@ -84,9 +85,28 @@ def database():
         shutil.rmtree(directory)
 
 
+def startup_ready(address):
+    # 媒体线程开始接包后，Spring 仍可能短时拒绝业务流量。
+    for path in ("/healthz", "/actuator/health/readiness"):
+        try:
+            with urlopen(address + path, timeout=1) as response:
+                if response.status != 200:
+                    return False
+        except HTTPError as error:
+            error.close()
+            if error.code == 503:
+                return False
+            raise RuntimeError(f"启动检查 {path} HTTP {error.code}") from error
+        except OSError:
+            return False
+    return True
+
+
 @contextmanager
 def gateway(jar, db, detector_port, speech_port, model_port, *, playbook=None):
     env = {k: os.environ[k] for k in ("PATH", "JAVA_HOME", "HOME", "LANG", "TMPDIR") if k in os.environ}
+    if os.getenv("MJSIP_TEST_MEDIA_ENGINE")=="1":
+        env["JAVA_TOOL_OPTIONS"]="-Dmjsip.media.codecs=true -Dmjsip.media.adaptive=true -Dmjsip.media.frontend=balanced"
     http = private_port()
     sip = private_port(socket.SOCK_DGRAM)
     media = private_port(socket.SOCK_DGRAM, width=12)
@@ -115,13 +135,9 @@ def gateway(jar, db, detector_port, speech_port, model_port, *, playbook=None):
                               if "Caused by:" in row and not any(word in row.lower() for word in
                               ("password", "token", "secret", "key", "credential"))]
                     raise RuntimeError("Java 网关启动失败，请检查测试制品和 JDK 21", issues[-2:])
-                try:
-                    with urlopen(address + "/healthz", timeout=1) as response:
-                        return response.status == 200
-                except OSError:
-                    return False
+                return startup_ready(address)
 
-            wait_until(ready, "Java startup", 25)
+            wait_until(ready, "Java startup: /healthz and /actuator/health/readiness", 25)
             yield (HOST, sip), address, log
         finally:
             proc.terminate()

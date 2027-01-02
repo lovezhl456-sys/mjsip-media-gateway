@@ -22,6 +22,20 @@ final class SessionMediaEvidence {
         if (accepted) queued++; else queueRejected++;
     }
 
+    void audio(Map<String,Long> metrics,Map<String,Long> acoustic) {
+        if (!acoustic.isEmpty()) journal.event("acoustic_quality",0,-1,"",acoustic);
+        if (!metrics.isEmpty()) journal.event("audio_quality",0,-1,"",metrics);
+    }
+
+    static boolean hasSpeech(byte[] pcm) {
+        for (int i = 0; i + 1 < pcm.length; i += 8) {
+            if (Math.abs((short) ((pcm[i] & 255) | (pcm[i + 1] << 8))) >= 350) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void capture(MediaSessionPort media) {
         try { received=media.receivedRtpPackets(); }
         catch (RuntimeException unavailable) { received=-1; }

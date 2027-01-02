@@ -1,6 +1,6 @@
 package com.remond.speechgateway.sip;
 
-import com.remond.speechgateway.config.DirectPolicy;
+import com.remond.speechgateway.routing.DirectPolicy;
 import com.remond.speechgateway.service.SessionManager;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -92,7 +92,7 @@ final class AbandonedPeer {
         }
     }
 
-    static boolean retire(Path root, PeerHandoff pair, PeerHandoff.Binding saved, String route, int target)
+    static boolean retire(Path root, PeerHandoff pair, PeerBinding saved, String route, int target)
             throws IOException {
         if ((target!=15972 && target!=15980) || !route.matches("[0-9]{4}") ||
                 !Files.isRegularFile(root.resolve("exited-"+saved.owner()),LinkOption.NOFOLLOW_LINKS)

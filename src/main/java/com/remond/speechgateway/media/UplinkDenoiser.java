@@ -1,6 +1,9 @@
 package com.remond.speechgateway.media;
 
 import com.remond.voice.trace.VoiceTrace;
+import com.remond.speechgateway.media.engine.AudioContext;
+import com.remond.speechgateway.media.signal.StreamingResampler;
+import java.util.Map;
 
 /** One ordered telephone stream. Synchronization only protects this stream's native handle. */
 public final class UplinkDenoiser {
@@ -11,7 +14,9 @@ public final class UplinkDenoiser {
     private Long lastCut;
     private long lastCaptureNs;
     private long lastCycle = PcmPacket.UNKNOWN_MEDIA_CYCLE;
-    private final byte[] gapFrame;
+    private byte[] gapFrame;
+    private final StreamingResampler reference=new StreamingResampler();
+    private long wideProcessed;
     private long processed;
     private long raw;
     private long fallback;
@@ -30,7 +35,7 @@ public final class UplinkDenoiser {
 
         private static boolean load() {
             String path = System.getenv("MJSIP_DENOISE_LIBRARY");
-            if (path == null || path.isBlank()) return false;
+            if (path == null || path.isBlank()) return com.remond.speechgateway.media.dsp.NativeMedia.available();
             try {
                 System.load(path);
                 return true;
@@ -48,11 +53,13 @@ public final class UplinkDenoiser {
         }
         long start = System.nanoTime();
         if (failure == null) {
-            byte[] pcm = packet.pcm16le(); // private copy; raw recording and fallback keep the input
+            // 保留单源原生宽带，降噪后再生成 8 kHz 参考。输入副本供出错回退。
+            byte[] wide=packet.wide16();
+            byte[] pcm=wide==null?packet.pcm16le():wide;
             try {
-                if (pcm.length != 320 || packet.sampleRate() != 8000) failure = "invalid_frame";
+                if (pcm.length != (wide==null?320:640) || packet.sampleRate() != 8000) failure = "invalid_frame";
                 else if (!Library.AVAILABLE) failure = "library";
-                else if (prepareStream(packet, inputCut)) {
+                else if (prepareStream(packet,inputCut,pcm.length)) {
                     if (!process(handle, pcm)) {
                         failure = "process";
                     } else {
@@ -61,7 +68,10 @@ public final class UplinkDenoiser {
                         durations[bucket]++;
                         maxUs = Math.max(maxUs, us);
                         processed++;
-                        return new PcmPacket(pcm, 8000, packet.timestampNs(), packet.mediaCycle());
+                        if(wide==null) return packet.processed(pcm);
+                        wideProcessed++;
+                        return new PcmPacket(reference.convert(pcm,16000,8000),8000,packet.timestampNs(),
+                                packet.mediaCycle(),new AudioContext(packet.context().origin(),pcm));
                     }
                 }
             } catch (LinkageError e) {
@@ -75,12 +85,12 @@ public final class UplinkDenoiser {
 
     // Each media cycle represents 20 ms. Advance short gaps with discarded silence.
     // Longer gaps and external input cuts start a fresh stream on the current speech frame.
-    private boolean prepareStream(PcmPacket packet, Long cut) {
+    private boolean prepareStream(PcmPacket packet,Long cut,int width) {
         long cycle = packet.mediaCycle();
         long elapsed = packet.timestampNs() - lastCaptureNs;
         lastCaptureNs = packet.timestampNs();
         long delta = cycle >= 0 && lastCycle >= 0 ? cycle - lastCycle : 1;
-        if (handle != 0 && (!java.util.Objects.equals(lastCut, cut) || delta < 0 || delta > 3
+        if (handle != 0 && (width!=gapFrame.length || !java.util.Objects.equals(lastCut, cut) || delta < 0 || delta > 3
                 || elapsed < 0 || elapsed >= 80_000_000L)) {
             destroy(handle);
             handle = 0;
@@ -88,6 +98,8 @@ public final class UplinkDenoiser {
         lastCycle = cycle;
         lastCut = cut;
         if (handle == 0) {
+            gapFrame=new byte[width];
+            reference.reset();
             handle = create();
             if (handle == 0) failure = "init";
         } else {
@@ -97,9 +109,22 @@ public final class UplinkDenoiser {
                     failure = "process";
                     break;
                 }
+                if(width==640) reference.convert(gapFrame,16000,8000);
             }
         }
         return failure == null;
+    }
+
+    public synchronized void metrics(Map<String,Long> out) {
+        out.put("nsEnabled",enabled?1L:0L);
+        out.put("nsProcessed",processed);
+        out.put("nsWide",wideProcessed);
+        out.put("nsFallback",fallback);
+        if(processed>0) {
+            out.put("nsP95Us",percentile95());
+            out.put("nsP99Us",percentile(100));
+            out.put("nsPeakUs",maxUs);
+        }
     }
 
     public synchronized void close(VoiceTrace.Call timing) {
@@ -112,9 +137,11 @@ public final class UplinkDenoiser {
         timing.denoiseSummary(enabled, processed, raw, fallback, percentile95(), failure);
     }
 
-    private long percentile95() {
+    private long percentile95() {return percentile(20);}
+
+    private long percentile(int divisor) {
         if (processed == 0) return 0;
-        long remaining = processed - processed / 20;
+        long remaining = processed - processed / divisor;
         for (int i = 0; i < durations.length - 1; i++) {
             remaining -= durations[i];
             if (remaining <= 0) return i * BUCKET_US;

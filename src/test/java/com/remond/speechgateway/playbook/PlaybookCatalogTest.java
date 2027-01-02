@@ -69,9 +69,9 @@ class PlaybookCatalogTest {
         Files.writeString(file, "invalid");
         var env = new org.springframework.mock.env.MockEnvironment().withProperty("gateway.playbooks.directory", home.toString());
         var mode = com.remond.speechgateway.provider.openai.SpeechSettings.Mode.ATD_CASCADE;
-        var routes = new com.remond.speechgateway.config.SipRoutingProperties(java.util.Map.of(
-                "9988", new com.remond.speechgateway.config.SipRoutingProperties.Route(mode,null,8000,false,10,false,true),
-                "9989", new com.remond.speechgateway.config.SipRoutingProperties.Route(mode,null,8000,false,10)), null);
+        var routes = new com.remond.speechgateway.routing.SipRoutingProperties(java.util.Map.of(
+                "9988", new com.remond.speechgateway.routing.SipRoutingProperties.Route(mode,null,8000,false,10,false,true),
+                "9989", new com.remond.speechgateway.routing.SipRoutingProperties.Route(mode,null,8000,false,10)), null);
         try (var app = new com.remond.speechgateway.playbook.runtime.PlaybookService(routes, new ObjectMapper(), env, null)) {
             assertFalse(app.enabled());
             assertTrue(app.manages("9988"));

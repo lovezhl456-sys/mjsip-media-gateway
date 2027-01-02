@@ -49,6 +49,8 @@ public final class LivePlaybook implements FlowPort, AutoCloseable {
     public void key(String key) { if (started) flow.key(key); }
     public void beginSpeech() { atOnset = flow.confirmation(); }
     public void commit(String text) { if (started) flow.speech(text, atOnset); }
+    public void suspendControl() { if (started) flow.suspendControl(); }
+    public void resumeControl() { if (started) flow.resumeControl(); }
     public void paused() { if (started) flow.pause(); }
     public void sent(long prompt) { flow.delivered(prompt); }
     public void interrupted(long prompt) { flow.interrupted(prompt); }

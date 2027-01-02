@@ -6,7 +6,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-class AtdTurnsTest implements AtdTurns.Sink {
+class AtdTurnsTest implements TurnSink {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final List<String> actions = new ArrayList<>();
     private AtdTurns turns = new AtdTurns(this,true);

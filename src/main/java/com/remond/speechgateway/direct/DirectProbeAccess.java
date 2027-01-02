@@ -1,6 +1,6 @@
 package com.remond.speechgateway.direct;
 
-import com.remond.speechgateway.config.DirectPolicy;
+import com.remond.speechgateway.routing.DirectPolicy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.core.env.Environment;
 import com.remond.speechgateway.service.GatewaySession;
@@ -9,6 +9,8 @@ import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -30,6 +32,8 @@ public final class DirectProbeAccess implements WebMvcConfigurer {
     }
 
     @Override public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/direct/ice").allowedOrigins(policy.origins().toArray(String[]::new))
+                .allowedHeaders("X-Voice-ICE").allowedMethods("POST");
         registry.addMapping("/direct/help/*").allowedOrigins(policy.origins().toArray(String[]::new))
                 .allowedHeaders("Authorization").allowedMethods("POST");
         for (var path : List.of("/direct/status", "/direct/probes/*/translation", "/direct/probes/*/live-probe",
@@ -38,6 +42,17 @@ public final class DirectProbeAccess implements WebMvcConfigurer {
         }
     }
 
+    /** 请求当前浏览器 ICE 配置。要求已允许的本机来源和 X-Voice-ICE 标记，条件不符返回 403。 */
+    @PostMapping("/direct/ice")
+    public ResponseEntity<?> ice(HttpServletRequest req) {
+        String origin=req.getHeader("Origin");
+        if(!"127.0.0.1".equals(req.getRemoteAddr()) || origin==null || !policy.origins().contains(origin)
+                || !"1".equals(req.getHeader("X-Voice-ICE"))) return ResponseEntity.status(403).build();
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(policy.ice().configuration());
+    }
+
+    /** 读取当前直连 WebRTC 探针的 translation 或 live-probe 信息。会话已变或标识无效返回 404。 */
     @GetMapping("/direct/probes/{id}/{kind}")
     public ResponseEntity<?> probe(@PathVariable String id, @PathVariable String kind) {
         if (!id.matches("probe-[a-f0-9]{32}")) return ResponseEntity.notFound().build();

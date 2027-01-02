@@ -8,7 +8,7 @@ import threading
 import time
 from urllib.request import Request, urlopen
 
-from phone import Phone, sessions, wait_until
+from phone import Phone, sessions, tone_frequency, wait_until
 from .fixture import COUNTS, gateway
 from .simulator import Signals, SOUNDS
 
@@ -51,8 +51,8 @@ class Peer(Phone):
                 continue
             if source!=self.remote_rtp or len(packet)!=172 or packet[1]&127!=self.payload_type:continue
             pcm=packet[12:]
-            if len(set(pcm))<=3:continue
-            hz=25*sum(bool((a^b)&128) for a,b in zip(pcm,pcm[1:]))
+            hz=tone_frequency(pcm,self.codec)
+            if hz is None:continue
             heard.append([time.monotonic_ns(),int.from_bytes(packet[2:4],"big"),int.from_bytes(packet[4:8],"big"),hz])
             if len(heard)==5 and scenario in ("mid","cut"):
                 self.requested.set()

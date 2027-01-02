@@ -56,7 +56,7 @@ test('复测入口只对已核对的合成回放开放，杜绝日常、自检�
  assert.throws(()=>monoCaller(new ArrayBuffer(48)))
 })
 const file=process.env.ATD_CONSOLE_ARCHIVE
-test('全量合成归档导出只保留左轨，逐样本核验右轨没有混入',{skip:!file},()=>{
+if(file)test('[归档] 全量合成归档导出只保留左轨，逐样本核验右轨没有混入',()=>{
  const {calls}=JSON.parse(readFileSync(file))
  for(const c of calls){
    assert.ok(eligible(c))

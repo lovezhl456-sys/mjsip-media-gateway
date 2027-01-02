@@ -1,5 +1,6 @@
 package com.remond.speechgateway.provider.atd.control;
 
+import com.remond.speechgateway.support.CleanupAccumulator;
 import com.remond.speechgateway.llm.LanguageModel;
 import com.remond.speechgateway.provider.atd.diagnostic.AtdTrace;
 import com.remond.speechgateway.provider.atd.store.ModelProfile;
@@ -61,6 +62,7 @@ final class MeteredModel implements AutoCloseable {
     private final String callId=UUID.randomUUID().toString();
     private final ExecutorService worker=InferenceScheduler.worker("text-model");
     private final AtomicBoolean closed=new AtomicBoolean();
+    private final AtomicBoolean providerReleased = new AtomicBoolean();
     private final AtomicBoolean warming=new AtomicBoolean();
     private volatile LanguageModel model;
     private volatile Request current;
@@ -93,6 +95,7 @@ final class MeteredModel implements AutoCloseable {
                 profile=store.load();
                 trace.model(profile.model());
                 model=factory.apply(profile);
+                if (closed.get()) return;
                 if (observe) {
                     try {
                         model.enableTiming();
@@ -102,11 +105,19 @@ final class MeteredModel implements AutoCloseable {
                         // 日常通话不依赖可选的连接观测。绑定探针仍按原要求失败。
                     }
                 }
-                if (closed.get()) model.close();
-                else dispatch.accept(()->complete.accept(null));
+                if (!closed.get()) dispatch.accept(() -> { if (!closed.get()) complete.accept(null); });
             } catch (RuntimeException e) {
                 var reason=e instanceof StoreException err ? CallFailure.store(err) : CallFailure.CONFIGURATION;
-                dispatch.accept(()->complete.accept(reason));
+                if (!closed.get()) dispatch.accept(() -> { if (!closed.get()) complete.accept(reason); });
+            } finally {
+                // 工厂可能晚于挂机返回，初始化线程与关闭线程之间只移交一次释放权。
+                if (closed.get()) {
+                    try { closeProvider(); }
+                    catch (RuntimeException late) {
+                        org.slf4j.LoggerFactory.getLogger(MeteredModel.class).warn(
+                                "call={} stage=late_model_close failure={}", callId, late.getClass().getSimpleName());
+                    }
+                }
             }
         });
     }
@@ -255,13 +266,19 @@ final class MeteredModel implements AutoCloseable {
         dispatch.accept(()->events.send(event));
     }
 
+    private void closeProvider() {
+        var provider = model;
+        if (provider != null && providerReleased.compareAndSet(false, true)) provider.close();
+    }
+
     @Override public void close() {
-        if (!closed.compareAndSet(false,true)) return;
-        var pending=current;
-        if (pending!=null) pending.cancel();
-        var provider=model;
-        if (provider!=null) provider.close();
+        if (!closed.compareAndSet(false, true)) return;
+        var cleanup = new CleanupAccumulator();
+        var pending = current;
+        if (pending != null) cleanup.attempt(pending::cancel);
+        cleanup.attempt(this::closeProvider);
         // 挂机不能中断正在进行的预占清算。
-        worker.shutdown();
+        cleanup.attempt(worker::shutdown);
+        cleanup.rethrowIfFailed();
     }
 }
